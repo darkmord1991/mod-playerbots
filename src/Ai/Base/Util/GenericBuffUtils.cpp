@@ -12,6 +12,7 @@
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "SpellAuras.h"
+#include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "Unit.h"
 #include "Value.h"
@@ -303,9 +304,11 @@ namespace ai::spell
         if (!category)
             return false;
 
-        for (auto const& [cooldownSpellId, cooldown] : bot->GetSpellCooldownMap())
+        // SpellHistory keeps a category cooldown on the entry of the spell that started it
+        SpellHistory::Clock::time_point const now = GameTime::GetSystemTime();
+        for (auto const& entry : bot->GetSpellHistory()->GetSpellCooldowns())
         {
-            if (cooldown.category == category && bot->GetSpellCooldownDelay(cooldownSpellId) > 0)
+            if (entry.second.CategoryId == category && entry.second.CategoryEnd > now)
                 return true;
         }
 
