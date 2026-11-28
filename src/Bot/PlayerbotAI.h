@@ -732,6 +732,8 @@ protected:
     Position jumpDestination = Position();
     uint32 nextTransportCheck = 0;
     uint32 hangingCheckedAt = 0;
+    // When DropToFloorIfHanging last saw the bot in a taxi flight (getMSTime, 0: not since TAXI_LANDING_MS).
+    uint32 taxiFlightSeenAt = 0;
     bool spellInterruptRequested = false;
 };
 

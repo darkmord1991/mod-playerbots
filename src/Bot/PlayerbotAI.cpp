@@ -1807,6 +1807,15 @@ void PlayerbotAI::DoNextAction(bool min)
 // dae43763 and d30625d5.
 void PlayerbotAI::DropToFloorIfHanging()
 {
+    // For this long after a taxi flight a bot over a floor indoors falls onto it too: the top of a flight tower reads
+    // as indoors, and bots stayed 3 yards over the platforms of Thunder Bluff and Stormwind for 14 minutes. Ported
+    // from SquidBots (Zyth45/mod-playerbots 66f3fda9).
+    constexpr uint32 TAXI_LANDING_MS = 2 * MINUTE * IN_MILLISECONDS;
+    if (bot->IsInFlight())
+        taxiFlightSeenAt = std::max<uint32>(1, getMSTime());
+    else if (taxiFlightSeenAt && getMSTimeDiff(taxiFlightSeenAt, getMSTime()) > TAXI_LANDING_MS)
+        taxiFlightSeenAt = 0;
+
     // In a taxi, on a transport or vehicle, in water, or kept up on purpose (flying, levitation, hover)
     if (!bot->IsAlive() || bot->IsInFlight() || bot->GetTransport() || bot->GetVehicle() || bot->IsInWater() ||
         bot->IsBeingTeleported() || bot->HasAuraType(SPELL_AURA_FLY) ||
@@ -1823,9 +1832,11 @@ void PlayerbotAI::DropToFloorIfHanging()
         return;
     }
 
-    // Without them, standing still over its floor: only outdoors (a platform or a tower has its own floor under the
-    // bot, an indoor floor is left alone), with a floor found, no water under the bot, and 1.5 to 8 yards up
-    if (bot->IsFalling() || bot->isMoving() || !bot->IsOutdoors())
+    // Without them, standing still over its floor: outdoors, or indoors within TAXI_LANDING_MS of a flight (the floor
+    // is the first one under its feet, so a tower's platform and never the ground under the tower); with a floor found,
+    // no water under the bot, and 1.5 to 8 yards up (0.5 to 8 after a flight)
+    bool const afterTaxi = taxiFlightSeenAt != 0;
+    if (bot->IsFalling() || bot->isMoving() || (!afterTaxi && !bot->IsOutdoors()))
         return;
 
     float const floorZ = bot->GetFloorZ();
@@ -1837,7 +1848,7 @@ void PlayerbotAI::DropToFloorIfHanging()
         return;
 
     float const above = bot->GetPositionZ() - floorZ;
-    if (above > 1.5f && above <= 8.0f)
+    if (above > (afterTaxi ? 0.5f : 1.5f) && above <= 8.0f)
         bot->GetMotionMaster()->MoveFall();
 }
 
