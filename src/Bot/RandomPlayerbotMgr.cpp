@@ -15,6 +15,7 @@
 #include "CellImpl.h"
 #include "ChannelMgr.h"
 #include "Common.h"
+#include "Config.h"
 #include "DBCStores.h"
 #include "DBCStructure.h"
 #include "DCBotMythicRun.h"  // DarkChaos
@@ -1946,6 +1947,12 @@ void RandomPlayerbotMgr::Revive(Player* player)
     SetEventValue(bot, "revive", 0, 0);
 
     Refresh(player);
+    // Under level 6 the grinding hubs are the starting area: a bot revived there rises where it lay instead of
+    // appearing at the start (Playerbots.DCLevelupTeleportGuard). Ported from SquidBots (Zyth45/mod-playerbots
+    // 1267285c).
+    if (LevelTeleportGuard() && player->GetLevel() < LEVEL_TELEPORT_GUARD_MIN_LEVEL)
+        return;
+
     RandomTeleportGrindForLevel(player);
 }
 
@@ -2058,9 +2065,14 @@ WorldLocation BankArrival(WorldLocation const& banker)
 }
 
 // How far a real player sees a bot appear: the departure check of RandomTeleport uses the same 150 yards.
-static constexpr float LEVELUP_ARRIVAL_SEEN_RANGE = 150.0f;
+static constexpr float TELEPORT_ARRIVAL_SEEN_RANGE = 150.0f;
 
-void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth, bool levelUp)
+bool RandomPlayerbotMgr::LevelTeleportGuard()
+{
+    return sConfigMgr->GetOption<bool>("Playerbots.DCLevelupTeleportGuard", true, false);
+}
+
+void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth, bool guardArrival)
 {
     // ignore when alrdy teleported or not in the world yet.
     if (bot->IsBeingTeleported() || !bot->IsInWorld())
@@ -2140,6 +2152,7 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
 
     PerfMonitorOperation* pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "RandomTeleportByLocations");
 
+    bool const arrivalGuard = guardArrival && LevelTeleportGuard();
     std::shuffle(std::begin(tlocs), std::end(tlocs), RandomEngine::Instance());
     for (uint32 i = 0; i < tlocs.size(); i++)
     {
@@ -2183,10 +2196,10 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
         if (!botAI->StarterLevelDistanceCheck(bot, loc, true))
             continue;
 
-        // At a level up the departure is already unseen (150 yards, below) and so is the arrival: a location with a
-        // real player within 150 yards of it is left for the next one, none left and the bot stays where it is.
-        // Ported from SquidBots (Zyth45/mod-playerbots f4df9b4a).
-        if (levelUp && RealPlayerNear(loc.GetMapId(), x, y, z, LEVELUP_ARRIVAL_SEEN_RANGE))
+        // A teleport for level or grinding: the departure is already unseen (150 yards, below) and so is the arrival:
+        // a location with a real player within 150 yards of it is left for the next one, none left and the bot stays
+        // where it is until its next teleport. Ported from SquidBots (Zyth45/mod-playerbots f4df9b4a, 1267285c).
+        if (arrivalGuard && RealPlayerNear(loc.GetMapId(), x, y, z, TELEPORT_ARRIVAL_SEEN_RANGE))
             continue;
 
         LocaleConstant const& locale = sWorld->GetDefaultDbcLocale();
@@ -2312,11 +2325,7 @@ void RandomPlayerbotMgr::InitArenaTeams()
              RandomPlayerbotFactory::GetBotArenaTeamCount(ARENA_TYPE_5v5), sPlayerbotAIConfig.RandomBotArenaTeam5v5Count);
 }
 
-void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot) { TeleportForLevel(bot, false); }
-
-void RandomPlayerbotMgr::RandomTeleportForLevelUp(Player* bot) { TeleportForLevel(bot, true); }
-
-void RandomPlayerbotMgr::TeleportForLevel(Player* bot, bool levelUp)
+void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
 {
     if (bot->InBattleground())
         return;
@@ -2349,7 +2358,7 @@ void RandomPlayerbotMgr::TeleportForLevel(Player* bot, bool levelUp)
         {
             LOG_DEBUG("playerbots", "Random teleporting bot {} to a quest giver ({} candidates)",
                       bot->GetName().c_str(), qlocs.size());
-            RandomTeleport(bot, qlocs, /*hearth=*/false, levelUp);
+            RandomTeleport(bot, qlocs, /*hearth=*/false, /*guardArrival=*/true);
             return;
         }
     }
@@ -2362,7 +2371,7 @@ void RandomPlayerbotMgr::TeleportForLevel(Player* bot, bool levelUp)
             // Outdoors around the bank, not inside it (BankArrival); the home is set there too
             for (WorldLocation& loc : locs)
                 loc = BankArrival(loc);
-            RandomTeleport(bot, locs, /*hearth=*/true, levelUp);
+            RandomTeleport(bot, locs, /*hearth=*/true, /*guardArrival=*/true);
             return;
         }
     }
@@ -2378,7 +2387,7 @@ void RandomPlayerbotMgr::TeleportForLevel(Player* bot, bool levelUp)
 
     if (!locs.empty())
     {
-        RandomTeleport(bot, locs, false, levelUp);
+        RandomTeleport(bot, locs, /*hearth=*/false, /*guardArrival=*/true);
         return;
     }
 }
@@ -2568,7 +2577,7 @@ void RandomPlayerbotMgr::RandomTeleportGrindForLevel(Player* bot)
     LOG_DEBUG("playerbots", "Random teleporting bot {} for level {} ({} locations available)", bot->GetName().c_str(),
               bot->GetLevel(), locs.size());
 
-    RandomTeleport(bot, locs);
+    RandomTeleport(bot, locs, /*hearth=*/false, /*guardArrival=*/true);
 }
 
 void RandomPlayerbotMgr::RandomTeleport(Player* bot)

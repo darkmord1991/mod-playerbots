@@ -168,11 +168,15 @@ public:
     void SetTradeDiscount(Player* bot, Player* master, uint32 value);
     uint32 GetTradeDiscount(Player* bot, Player* master);
     void Refresh(Player* bot);
+    // A teleport for level (a level up, the timer, a refresh, a slot elsewhere, bankers) or for grinding (a revive):
+    // with Playerbots.DCLevelupTeleportGuard it never arrives within 150 yards of a real player.
     void RandomTeleportForLevel(Player* bot);
-    // The teleport of a level up (AutoTeleportForLevel): with Playerbots.DCLevelupTeleportGuard it never arrives within
-    // 150 yards of a real player. The other callers of RandomTeleportForLevel are unchanged.
-    void RandomTeleportForLevelUp(Player* bot);
     void RandomTeleportGrindForLevel(Player* bot);
+    // Playerbots.DCLevelupTeleportGuard, read at each use so ".reload config" applies it at once. Under
+    // LEVEL_TELEPORT_GUARD_MIN_LEVEL the hubs for a bot's level are its starting area: neither a level up nor a revive
+    // teleports it then.
+    static bool LevelTeleportGuard();
+    static constexpr uint8 LEVEL_TELEPORT_GUARD_MIN_LEVEL = 6;
     void RandomTeleportForRpg(Player* bot);
     uint32 GetMaxAllowedBotCount();
     bool ProcessBot(Player* player);
@@ -301,8 +305,7 @@ private:
     bool ProcessBot(uint32 bot);
     void ScheduleRandomize(uint32 bot, uint32 time);
     void RandomTeleport(Player* bot);
-    void RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth = false, bool levelUp = false);
-    void TeleportForLevel(Player* bot, bool levelUp);
+    void RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth = false, bool guardArrival = false);
     uint32 GetZoneLevel(uint16 mapId, float teleX, float teleY, float teleZ);
     void UpdatePlayerZones();
     // World thread only: where the real players stand, every 2 seconds (RealPlayerNear reads it from map threads).
