@@ -636,6 +636,7 @@ public:
         sRandomPlayerbotMgr.UpdateSessions();  // Per-bot packet queues, world thread only
         PlayerbotWorldThreadProcessor::instance().Update(diff);
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
+        sRandomPlayerbotMgr.ReleaseOrphanGroups();  // World thread only, every 10 s
     }
 
     // Runs before the sessions are kicked on server shutdown

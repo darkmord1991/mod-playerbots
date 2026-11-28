@@ -14,6 +14,7 @@
 #include "Cell.h"
 #include "CellImpl.h"
 #include "ChannelMgr.h"
+#include "CharacterCache.h"
 #include "Common.h"
 #include "Config.h"
 #include "DBCStores.h"
@@ -25,6 +26,7 @@
 #include "FleeManager.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
+#include "Group.h"
 #include "JsonUtils.h"
 #include "LFGMgr.h"
 #include "MapMgr.h"
@@ -3346,6 +3348,165 @@ void RandomPlayerbotMgr::OnPlayerLogout(Player* player)
     std::vector<Player*>::iterator i = std::find(players.begin(), players.end(), player);
     if (i != players.end())
         players.erase(i);
+}
+
+// Ported from SquidBots (Zyth45/mod-playerbots 648c3463, 40b5152c, fa8d4e75).
+bool RandomPlayerbotMgr::IsOrphanGroup(Group const* group, bool* left)
+{
+    if (left)
+        *left = false;
+    if (!group || group->isBGGroup() || group->isBFGroup() || group->isLFGGroup())
+        return false;
+
+    bool characterOffline = false;
+    bool masterGone = false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        // A bot dungeon run (DCMythicBots) hands its bots back itself.
+        if (DCBotMythicRun::IsManaged(slot.guid))
+            return false;
+
+        // FindConnectedPlayer also finds a player in a battleground (another group) or on a loading screen.
+        if (Player* member = ObjectAccessor::FindConnectedPlayer(slot.guid))
+        {
+            // A player, a selfbot, or an alt or addclass bot, which is only online with its owner: never orphaned.
+            PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
+            if (!memberAI || !IsRandomBot(member))
+                return false;
+
+            // The player who formed the group left it (/leave): the core keeps his bots together, all random bots,
+            // and they stood still, still following him.
+            Player* master = memberAI->GetMaster();
+            if (master && !GET_PLAYERBOT_AI(master) && master->GetGroup() != group &&
+                master->GetOriginalGroup() != group)
+                masterGone = true;
+        }
+        else if (!sPlayerbotAIConfig.IsInRandomAccountList(sCharacterCache->GetCharacterAccountIdByGuid(slot.guid)))
+            characterOffline = true;  // a player's character, offline: the core keeps him in his raid
+    }
+
+    // A real player was seen in this group and none is left (a /leave and then a logout clears the bots' master, so
+    // masterGone no longer tells it). The random bots' own leveling parties never held a player and are never touched.
+    bool bornAroundPlayer = false;
+    {
+        std::lock_guard<std::mutex> lock(_playerGroupsLock);
+        bornAroundPlayer = _playerGroups.count(group->GetGUID().GetCounter()) > 0;
+    }
+
+    bool const orphan = characterOffline || masterGone || bornAroundPlayer;
+    if (left)
+        *left = orphan && !characterOffline;  // the player left it and does not come back to it
+    return orphan;
+}
+
+bool RandomPlayerbotMgr::GroupHasRealPlayer(Group const* group)
+{
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (Player* member = ObjectAccessor::FindConnectedPlayer(slot.guid))
+            if (IsRealPlayer(member) || IsSelfBot(member))
+                return true;
+    return false;
+}
+
+// The core keeps a player who logs out in his raid, and the bots he left there had no master and stood still until he
+// came back. One look per group, never per bot, so that the whole group goes at once.
+void RandomPlayerbotMgr::ReleaseOrphanGroups()
+{
+    uint32 const delay = sPlayerbotAIConfig.DCOrphanGroupReleaseDelay;
+    if (!delay)
+    {
+        _orphanGroups.clear();
+        std::lock_guard<std::mutex> lock(_playerGroupsLock);
+        _playerGroups.clear();
+        return;
+    }
+
+    time_t const now = time(nullptr);
+    if (now < _orphanCheckAt)
+        return;
+    _orphanCheckAt = now + 10;
+
+    // Groups of bots only, groups with a player connected and groups gone since the last pass drop out of the map.
+    std::unordered_set<ObjectGuid::LowType> seen;
+    std::unordered_map<ObjectGuid::LowType, time_t> orphans;
+    std::vector<std::pair<Group*, time_t>> due;
+    std::unordered_set<ObjectGuid::LowType> playerGroups;
+    {
+        std::lock_guard<std::mutex> lock(_playerGroupsLock);
+        playerGroups = _playerGroups;
+    }
+
+    for (auto const& [guid, bot] : playerBots)
+    {
+        Group* group = bot ? bot->GetGroup() : nullptr;
+        if (!group || !seen.insert(group->GetGUID().GetCounter()).second)
+            continue;
+
+        // The mark of a group formed around a real player (a raid, a party he invited bots into, or joined)
+        if (!group->isBGGroup() && !group->isBFGroup() && GroupHasRealPlayer(group))
+            playerGroups.insert(group->GetGUID().GetCounter());
+
+        bool left = false;
+        if (!IsOrphanGroup(group, &left) || sLFGMgr->GetState(group->GetGUID()) != lfg::LFG_STATE_NONE)
+            continue;
+
+        auto const known = _orphanGroups.find(group->GetGUID().GetCounter());
+        time_t const since = known != _orphanGroups.end() ? known->second : now;
+        orphans.emplace(group->GetGUID().GetCounter(), since);
+        // A player who left his group does not come back to it: his bots go after 30 seconds at most.
+        if (now - since >= time_t(left ? std::min<uint32>(delay, 30) : delay))
+            due.emplace_back(group, since);
+    }
+    _orphanGroups.swap(orphans);
+
+    // Marks of the groups gone since the last pass go too (a group id is not given again until a restart).
+    for (auto it = playerGroups.begin(); it != playerGroups.end();)
+        it = seen.count(*it) ? std::next(it) : playerGroups.erase(it);
+    {
+        std::lock_guard<std::mutex> lock(_playerGroupsLock);
+        _playerGroups.swap(playerGroups);
+    }
+
+    for (auto const& [group, since] : due)
+    {
+        // A member in a battleground is linked here through its original group only; a bot on its way somewhere goes
+        // on a later pass.
+        ObjectGuid const groupGuid = group->GetGUID();
+        std::vector<Player*> leaving;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* member = ref->GetSource();
+            if (member && member->GetGroup() == group && IsRandomBot(member) && GetPlayerBot(member->GetGUID()) &&
+                member->IsInWorld() && !member->IsBeingTeleported())
+                leaving.push_back(member);
+        }
+        if (leaving.empty())
+            continue;
+
+        // A leave as on /leave; the last ones disband the group, so it is never touched after the first one.
+        for (Player* member : leaving)
+            if (Group* current = member->GetGroup(); current && current->GetGUID() == groupGuid)
+                member->RemoveFromGroup(GROUP_REMOVEMETHOD_LEAVE);
+
+        uint32 released = 0;
+        for (Player* member : leaving)
+        {
+            if (member->GetGroup())
+                continue;
+
+            ++released;
+            // Back to the life of a random bot, as UpdateAIGroupMaster does for a bot out of its group.
+            if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(member))
+            {
+                botAI->SetMaster(nullptr);
+                botAI->Reset(true);
+                botAI->ResetStrategies();
+            }
+        }
+        LOG_INFO("playerbots", "Released {} random bots of a group whose players are offline or gone for {}s",
+                 released, uint32(now - since));
+        break;  // one group per pass
+    }
 }
 
 void RandomPlayerbotMgr::OnBotLoginInternal(Player* const bot)

@@ -750,6 +750,8 @@ bool PlayerbotAIConfig::Initialize()
     DCCallForHelpFleeNormalLevelGap = sConfigMgr->GetOption<uint32>("Playerbots.DCCallForHelp.FleeNormalLevelGap", 5);
     DCCallForHelpFleeNormalAlwaysLevelGap =
         sConfigMgr->GetOption<uint32>("Playerbots.DCCallForHelp.FleeNormalAlwaysLevelGap", 8);
+    DCOrphanGroupReleaseDelay = sConfigMgr->GetOption<uint32>("Playerbots.DCOrphanGroupReleaseDelay", 300);
+    DCStrandedMinutes = sConfigMgr->GetOption<uint32>("Playerbots.DCStrandedMinutes", 10);
 
     RandomBotsWalkingRPG = sConfigMgr->GetOption<bool>("Playerbots.RandombotsWalkingRPG", false);
     RandomBotsWalkingRPGInDoors = sConfigMgr->GetOption<bool>("Playerbots.RandombotsWalkingRPG.InDoors", false);

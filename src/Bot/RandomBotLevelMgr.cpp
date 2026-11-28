@@ -113,6 +113,9 @@ static bool IsBotSafeForLevelReset(Player* bot)
             if (member && member->IsInWorld() && !GET_PLAYERBOT_AI(member))
                 return false;
         }
+        // Nor while it waits for a player who is gone to come back (Playerbots.DCOrphanGroupReleaseDelay).
+        if (sPlayerbotAIConfig.DCOrphanGroupReleaseDelay && sRandomPlayerbotMgr.IsOrphanGroup(group))
+            return false;
     }
     return true;
 }
@@ -419,6 +422,9 @@ int RandomBotLevelMgr::GetOrFlagPlayerBracket(Player* player)
                 if (member && member->IsInWorld() && !GET_PLAYERBOT_AI(member))
                     return -1;
             }
+            // Or with one who is gone, while they wait for him (Playerbots.DCOrphanGroupReleaseDelay).
+            if (sPlayerbotAIConfig.DCOrphanGroupReleaseDelay && sRandomPlayerbotMgr.IsOrphanGroup(group))
+                return -1;
         }
     }
 

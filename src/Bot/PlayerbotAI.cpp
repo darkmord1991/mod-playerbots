@@ -63,6 +63,7 @@
 #include "Vehicle.h"
 #include "WsgRouteState.h"
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <functional>
@@ -532,6 +533,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     // Update the bot's group status (moved to helper function)
     UpdateAIGroupMaster();
+    // A random bot left standing with nothing to wait for goes back to its own life (Playerbots.DCStrandedMinutes)
+    CheckStranded();
 
     // Update internal AI
     UpdateAIInternal(elapsed, minimal);
@@ -609,7 +612,11 @@ void PlayerbotAI::UpdateAIGroupMaster()
     if (master)
         masterBotAI = GET_PLAYERBOT_AI(master);
 
-    if (!master || (masterBotAI && !IsSelfBot(master)))
+    // A random bot of a group its player is gone from gets no bot for master (it followed it and never left the
+    // group); the group goes at the orphan release (Playerbots.DCOrphanGroupReleaseDelay). SquidBots fa8d4e75.
+    bool const orphanKept = !master && sRandomPlayerbotMgr.IsRandomBot(bot) &&
+                            sPlayerbotAIConfig.DCOrphanGroupReleaseDelay && sRandomPlayerbotMgr.IsOrphanGroup(group);
+    if (!orphanKept && (!master || (masterBotAI && !IsSelfBot(master))))
     {
         Player* newMaster = FindNewMaster();
         if (newMaster)
@@ -1805,6 +1812,155 @@ void PlayerbotAI::DoNextAction(bool min)
 // (FlightPathMovementGenerator::DoFinalize only clears the flight state). SquidBots counted 169 bots hanging over
 // flight masters (Morgan's Vigil 2.9 yards up, Darkshire, Thelsamar). Ported from Zyth45/mod-playerbots 982322c4,
 // dae43763 and d30625d5.
+namespace
+{
+// Playerbots.DCStrandedMinutes: the bots freed since the last hourly log line.
+std::atomic<uint32> strandedLeftGroup{0};
+std::atomic<uint32> strandedNextGoal{0};
+std::atomic<int64> strandedLogAt{0};
+
+// Back to the life of a free random bot, as UpdateAIGroupMaster does for a bot out of its group.
+void FreeStrandedBot(PlayerbotAI* botAI, Player* bot)
+{
+    botAI->SetMaster(nullptr);
+    botAI->Reset(true);
+    botAI->ResetStrategies();
+    if (bot->IsMounted())
+        bot->RemoveAurasByType(SPELL_AURA_MOUNTED);
+}
+
+// A group spans maps, so a stranded bot leaves it on the world thread.
+class LeaveStrandedGroupOperation : public PlayerbotOperation
+{
+public:
+    explicit LeaveStrandedGroupOperation(ObjectGuid botGuid) : _botGuid(botGuid) {}
+
+    bool Execute() override
+    {
+        Player* bot = ObjectAccessor::FindPlayer(_botGuid);
+        PlayerbotAI* botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+        if (!botAI || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsInCombat())
+            return false;
+
+        if (Group* group = bot->GetGroup())
+        {
+            // A player may have come into the group since the bot's own check
+            if (RandomPlayerbotMgr::GroupHasRealPlayer(group))
+                return false;
+            bot->RemoveFromGroup(GROUP_REMOVEMETHOD_LEAVE);
+        }
+        if (bot->GetGroup())
+            return false;
+
+        FreeStrandedBot(botAI, bot);
+        ++strandedLeftGroup;
+        return true;
+    }
+
+    ObjectGuid GetBotGuid() const override { return _botGuid; }
+    uint32 GetPriority() const override { return 20; }
+    std::string GetName() const override { return "LeaveStrandedGroup"; }
+
+private:
+    ObjectGuid _botGuid;
+};
+
+// One line an hour, written by the first bot check past the hour.
+void StrandedHourlyLine()
+{
+    int64 const now = int64(time(nullptr));
+    int64 at = strandedLogAt.load(std::memory_order_relaxed);
+    if (!at)
+    {
+        strandedLogAt.compare_exchange_strong(at, now + HOUR);
+        return;
+    }
+    if (now < at || !strandedLogAt.compare_exchange_strong(at, now + HOUR))
+        return;
+
+    uint32 const grouped = strandedLeftGroup.exchange(0);
+    uint32 const free = strandedNextGoal.exchange(0);
+    if (grouped || free)
+        LOG_INFO("playerbots", "Stranded bots freed in the last hour: {} ({} out of a group without a player, {} sent "
+                 "to their next goal)", grouped + free, grouped, free);
+}
+}  // namespace
+
+// The last resort for a random bot left standing, whatever the cause (a player's report on the SquidBots server: a bot
+// sat mounted at Blackrock Mountain for 1h18m in a group of bots its player had left). Ported from SquidBots
+// (Zyth45/mod-playerbots 012478cf, fa8d4e75). The bot's own update, on its map thread.
+void PlayerbotAI::CheckStranded()
+{
+    constexpr uint32 CHECK_MS = 30 * IN_MILLISECONDS;
+    uint32 const limitMinutes = sPlayerbotAIConfig.DCStrandedMinutes;
+    if (!limitMinutes || !bot->IsInWorld())
+        return;
+
+    uint32 const now = std::max<uint32>(1, getMSTime());
+    if (stranded.checkMs && getMSTimeDiff(stranded.checkMs, now) < CHECK_MS)
+        return;
+    stranded.checkMs = now;
+    StrandedHourlyLine();
+
+    // Moved more than 3 yards (a turn on the spot, a sit, a step back do not count), or a new map: a new start
+    float const x = bot->GetPositionX(), y = bot->GetPositionY(), z = bot->GetPositionZ();
+    float const dx = x - stranded.x, dy = y - stranded.y, dz = z - stranded.z;
+    if (!stranded.sinceMs || stranded.mapId != bot->GetMapId() || dx * dx + dy * dy + dz * dz > 9.0f)
+    {
+        stranded.x = x;
+        stranded.y = y;
+        stranded.z = z;
+        stranded.mapId = bot->GetMapId();
+        stranded.sinceMs = now;
+        return;
+    }
+
+    if (getMSTimeDiff(stranded.sinceMs, now) < limitMinutes * MINUTE * IN_MILLISECONDS)
+        return;
+
+    // Nothing else decides for it: a random bot, alive, out of combat, a battleground, a queue, a flight, a dungeon or
+    // a bot dungeon run (DCMythicBots hands its bots back itself).
+    if (!sRandomPlayerbotMgr.IsRandomBot(bot) || !bot->IsAlive() || bot->IsInCombat() || bot->InBattleground() ||
+        bot->InArena() || bot->InBattlegroundQueue() || bot->IsInFlight() || bot->IsBeingTeleported() ||
+        bot->GetMap()->Instanceable() || DCBotMythicRun::IsManaged(bot->GetGUID()))
+        return;
+
+    Group* group = bot->GetGroup();
+    if (group)
+    {
+        if (group->isBGGroup() || group->isBFGroup() ||
+            (group->isLFGGroup() && sLFGMgr->GetState(group->GetGUID()) != lfg::LFG_STATE_NONE))
+            return;
+
+        // With a real player in its group it waits for him
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* member = ref->GetSource())
+                if (member != bot && (IsRealPlayer(member) || IsSelfBot(member)))
+                    return;
+
+        // Out of its group (the group of a player gone, a party of bots stuck), on the world thread
+        stranded.sinceMs = 0;
+        PlayerbotWorldThreadProcessor::instance().QueueOperation(
+            std::make_unique<LeaveStrandedGroupOperation>(bot->GetGUID()));
+        return;
+    }
+
+    // Out of a group, a stillness it means is never broken: sitting, resting in an inn or a city, away, casting or
+    // channelling (fishing, a craft), or in a capital
+    AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
+    bool const wantedStill = bot->IsSitState() || bot->HasPlayerFlag(PLAYER_FLAGS_RESTING) ||
+                             bot->HasPlayerFlag(PLAYER_FLAGS_AFK) || bot->IsNonMeleeSpellCast(false) ||
+                             (zone && (zone->flags & AREA_FLAG_CAPITAL));
+    NewRpgStatus const status = rpgInfo.GetStatus();
+    if (wantedStill || (status != RPG_IDLE && status != RPG_REST))
+        return;
+
+    // Its quest and travel plan picks its next goal; its strategies, its mount and the rest stay as they are
+    rpgInfo.ChangeToIdle();
+    stranded.sinceMs = 0;
+    ++strandedNextGoal;
+}
+
 void PlayerbotAI::DropToFloorIfHanging()
 {
     // For this long after a taxi flight a bot over a floor indoors falls onto it too: the top of a flight tower reads
@@ -4803,9 +4959,25 @@ Player* PlayerbotAI::FindNewMaster()
         return nullptr;
 
     Player* groupLeader = GetGroupLeader();
-    PlayerbotAI* leaderBotAI = GET_PLAYERBOT_AI(groupLeader);
-    if (!leaderBotAI || IsSelfBot(groupLeader))
-        return groupLeader;
+    if (sPlayerbotAIConfig.DCOrphanGroupReleaseDelay)
+    {
+        // A leader who logged out leaves GetGroupLeader() on the master, null since that logout: another player of the
+        // group is looked for below. A master who is no longer in the group is not kept either. Ported from SquidBots
+        // (Zyth45/mod-playerbots 648c3463).
+        if (groupLeader && !bot->InBattleground() && groupLeader->GetGroup() != group &&
+            groupLeader->GetOriginalGroup() != group)
+            groupLeader = nullptr;
+        if (!groupLeader && bot->InBattleground())
+            return nullptr;
+        if (groupLeader && (!GET_PLAYERBOT_AI(groupLeader) || IsSelfBot(groupLeader)))
+            return groupLeader;
+    }
+    else
+    {
+        PlayerbotAI* leaderBotAI = GET_PLAYERBOT_AI(groupLeader);
+        if (!leaderBotAI || IsSelfBot(groupLeader))
+            return groupLeader;
+    }
 
     // Find the real player in group
     for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())

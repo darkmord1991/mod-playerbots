@@ -20,6 +20,11 @@ bool RandomBotUpdateAction::Execute(Event /*event*/)
             return true;
     }
 
+    // A bot waiting for its player to come back is not refreshed or teleported out of his group meanwhile: the release
+    // of the whole group after Playerbots.DCOrphanGroupReleaseDelay comes from RandomPlayerbotMgr (SquidBots 648c3463).
+    if (sPlayerbotAIConfig.DCOrphanGroupReleaseDelay && sRandomPlayerbotMgr.IsOrphanGroup(bot->GetGroup()))
+        return true;
+
     if (botAI->HasPlayerNearby(sPlayerbotAIConfig.GrindDistance))
         return true;
 

@@ -691,6 +691,8 @@ private:
     void HandleCommand(uint32 type, std::string const& text, Player& fromPlayer, const uint32 lang = LANG_UNIVERSAL);
     // A bot left hanging in the air after a taxi flight falls to its floor (DoNextAction, every 10 s out of combat)
     void DropToFloorIfHanging();
+    // A random bot still for Playerbots.DCStrandedMinutes with nothing to wait for is freed (UpdateAI, every 30 s)
+    void CheckStranded();
     inline bool IsValidUnit(Unit const* unit) const
     {
         return unit && unit->IsInWorld() && !unit->IsDuringRemoveFromWorld();
@@ -734,6 +736,16 @@ protected:
     uint32 hangingCheckedAt = 0;
     // When DropToFloorIfHanging last saw the bot in a taxi flight (getMSTime, 0: not since TAXI_LANDING_MS).
     uint32 taxiFlightSeenAt = 0;
+    // CheckStranded: where the bot stands still since when (getMSTime, 0: unset), and its last check.
+    struct StrandedTrace
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+        uint32 mapId = 0;
+        uint32 sinceMs = 0;
+        uint32 checkMs = 0;
+    } stranded;
     bool spellInterruptRequested = false;
 };
 

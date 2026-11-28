@@ -17,6 +17,7 @@
 #include <atomic>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 struct BattlegroundInfo
@@ -76,6 +77,7 @@ struct BattlegroundInfo
 };
 
 class ChatHandler;
+class Group;
 class PerfMonitorOperation;
 class WorldLocation;
 
@@ -149,6 +151,16 @@ public:
     void OnPlayerLogout(Player* player);
     void OnPlayerLogin(Player* player);
     void OnPlayerLoginError(uint32 bot);
+    // A group whose random bots wait for a player who is gone (Playerbots.DCOrphanGroupReleaseDelay): a player's
+    // character is in it and none is connected, not even in a battleground or on a loading screen; or its bots follow
+    // a player who left it; or a real player was seen in it and none is left. Never a battleground, dungeon finder or
+    // bot dungeon run group, nor one holding a connected player, selfbot or alt. `left`: orphaned because the player
+    // left it, not because he is offline. Only reads, so map threads may ask too.
+    bool IsOrphanGroup(Group const* group, bool* left = nullptr);
+    // World thread, every tick: every 10 s, the random bots of the groups orphaned for that delay leave them.
+    void ReleaseOrphanGroups();
+    // A connected real player (or selfbot) among the group's members.
+    static bool GroupHasRealPlayer(Group const* group);
     Player* GetRandomPlayer();
     std::vector<Player*> GetPlayers() { return players; };
     // A copy of the bot map, for a caller that logs bots in or out (or may) while it loops.
@@ -342,6 +354,12 @@ private:
     std::vector<PlayerSpot> _playerSpots;
     std::mutex _playerSpotsLock;
     uint32 _playerSpotsAt = 0;
+    // ReleaseOrphanGroups (world thread): group -> since when it has been orphaned, and the next check.
+    std::unordered_map<ObjectGuid::LowType, time_t> _orphanGroups;
+    time_t _orphanCheckAt = 0;
+    // The groups a real player was seen in (written by ReleaseOrphanGroups, read by IsOrphanGroup from map threads).
+    std::unordered_set<ObjectGuid::LowType> _playerGroups;
+    std::mutex _playerGroupsLock;
 
     // Account lists
     std::vector<uint32> rndBotTypeAccounts;             // Accounts marked as RNDbot (type 1)

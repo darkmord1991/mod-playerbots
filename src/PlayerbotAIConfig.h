@@ -401,6 +401,11 @@ public:
     uint32 DCCallForHelpFleeLevelGap;
     uint32 DCCallForHelpFleeNormalLevelGap;
     uint32 DCCallForHelpFleeNormalAlwaysLevelGap;
+    // DarkChaos: the random bots of a group whose player is gone go back to their own life after this many seconds
+    // (Playerbots.DCOrphanGroupReleaseDelay, 0 = never), and a random bot still for Playerbots.DCStrandedMinutes with
+    // nothing to wait for is freed (0 = never).
+    uint32 DCOrphanGroupReleaseDelay;
+    uint32 DCStrandedMinutes;
 
     bool FreeMethodLoot;
     int32 LootNeedRollLevel;

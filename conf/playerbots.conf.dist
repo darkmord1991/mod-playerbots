@@ -1420,6 +1420,29 @@ Playerbots.DCCallForHelp.FleeLevelGap = 3
 Playerbots.DCCallForHelp.FleeNormalLevelGap = 5
 Playerbots.DCCallForHelp.FleeNormalAlwaysLevelGap = 8
 
+# DarkChaos: random bots left behind by their player, ported from SquidBots (Zyth45/mod-playerbots 648c3463,
+# 40b5152c, fa8d4e75, 012478cf).
+# DCOrphanGroupReleaseDelay - a player who logs out stays in his raid (and in his party with
+#                     LeaveGroupOnLogout.Enabled = 0), and the random bots there stood still without a master until
+#                     he came back. Once none of the group's players has been connected for this many seconds, its
+#                     random bots leave it and go back to their own life. A player who left the group (/leave) does
+#                     not come back to it: his bots go after 30 seconds, or this delay if it is shorter. A player
+#                     back in time keeps his bots; one in a battleground, an arena or on a loading screen still
+#                     counts as connected. While they wait the bots are not refreshed, teleported or moved to another
+#                     level bracket, and a second player still in the group becomes their master. Groups of bots only,
+#                     battleground, arena and dungeon finder groups, bot dungeon runs (DCMythicBots) and the players'
+#                     own bots (alts, addclass bots, selfbots) are never touched. Checked every 10 seconds, one group
+#                     released at a time.
+#                     Default: 300 (0 = the bots wait until their player comes back)
+# DCStrandedMinutes - the last resort: a random bot alive, out of combat, a battleground, a queue, a flight, a dungeon
+#                     or a bot dungeon run, that has not moved 3 yards for this many minutes, leaves its group when no
+#                     real player is in it, or, out of a group, its quest and travel plan picks its next goal when it
+#                     is idle or resting. Never a bot sitting, resting in an inn or a city, away, casting (fishing, a
+#                     craft) or in a capital. One log line an hour counts the bots freed.
+#                     Default: 10 (0 = never)
+Playerbots.DCOrphanGroupReleaseDelay = 300
+Playerbots.DCStrandedMinutes = 10
+
 #
 #
 ####################################################################################################
