@@ -54,6 +54,11 @@ float HasFishableWaterOrLand(float x, float y, float z,  Map* map, uint32 phaseM
     }
     if (checkForLand)
     {
+        // A spot to stand on is never in nor just above lava or slime (a bot fishing with its master stood in the lava
+        // of Blackrock Mountain). Ported from SquidBots (Zyth45/mod-playerbots 8b01287c).
+        if ((liq.Flags & (MAP_LIQUID_TYPE_MAGMA | MAP_LIQUID_TYPE_SLIME)) &&
+            ground <= liq.Level + HEIGHT_ABOVE_WATER_TOLERANCE)
+            return INVALID_HEIGHT;
         if (ground > liq.Level - HEIGHT_ABOVE_WATER_TOLERANCE)
             return ground;
         return INVALID_HEIGHT;
@@ -102,7 +107,12 @@ WorldPosition FindLandFromPosition(PlayerbotAI* botAI, float startDistance, floa
             continue;
 
         LiquidData const& liq = map->GetLiquidData(phaseMask, checkX, checkY, targetZ, DEFAULT_COLLISION_HEIGHT, MAP_ALL_LIQUIDS);
-        if (liq.Entry == MAP_LIQUID_TYPE_NO_WATER || groundZ > liq.DepthLevel + HEIGHT_ABOVE_WATER_TOLERANCE)
+        // Never a spot in nor just above lava or slime (SquidBots 8b01287c)
+        bool const harmful = liq.Entry != MAP_LIQUID_TYPE_NO_WATER &&
+                             (liq.Flags & (MAP_LIQUID_TYPE_MAGMA | MAP_LIQUID_TYPE_SLIME)) &&
+                             groundZ <= liq.Level + HEIGHT_ABOVE_WATER_TOLERANCE;
+        if (!harmful &&
+            (liq.Entry == MAP_LIQUID_TYPE_NO_WATER || groundZ > liq.DepthLevel + HEIGHT_ABOVE_WATER_TOLERANCE))
         {
             if (checkLOS)
             {
@@ -150,7 +160,11 @@ WorldPosition FindLandRadialFromPosition (PlayerbotAI* botAI, WorldPosition targ
             if (groundZ == INVALID_HEIGHT)
                 continue;
 
-            if (map->isInLineOfSight(checkX, checkY, groundZ, targetX, targetY, targetZ, phaseMask, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing) && master->GetDistance(checkX, checkY, groundZ) > fishingSearchWindow - SEARCH_LAND_BUFFER)
+            // A spot with no sight of the water, or out of the master's range, is skipped. The sight test was inverted:
+            // a spot behind a wall or inside the rock was kept, one in sight and in range skipped (SquidBots 8b01287c).
+            if (!map->isInLineOfSight(checkX, checkY, groundZ, targetX, targetY, targetZ, phaseMask,
+                                      LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing) ||
+                master->GetDistance(checkX, checkY, groundZ) > fishingSearchWindow - SEARCH_LAND_BUFFER)
                 continue;
 
             boundaryPoints.emplace_back(WorldPosition(bot->GetMapId(), checkX, checkY, groundZ));
