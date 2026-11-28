@@ -11,6 +11,7 @@
 #include "AiObjectContext.h"
 #include "ArenaTeam.h"
 #include "ArenaTeamMgr.h"
+#include "Bag.h"
 #include "BotStartLocation.h"
 #include "DBCStores.h"
 #include "DBCStructure.h"
@@ -3093,29 +3094,36 @@ inline Item* StoreNewItemInInventorySlot(Player* player, uint32 newItemId, uint3
 
 void PlayerbotFactory::InitBags(bool destroyOld)
 {
+    uint32 const newItemId = 51809;  // Portable Hole
+    ItemTemplate const* newProto = sObjectMgr->GetItemTemplate(newItemId);
+    if (!newProto)
+        return;
+
     for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
     {
-        uint32 newItemId = 51809;
         Item* old_bag = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
         if (old_bag && old_bag->GetTemplate()->ItemId == newItemId)
             continue;
+
+        // An old bag is replaced only when destroyOld asks for it, it is empty and it is smaller. Destroying it took
+        // its contents along (a hunter's ammo in its quiver, loot, quest items), and the slot then stayed bare until
+        // the next InitBags(false) at a trainer. Ported from SquidBots (Zyth45/mod-playerbots 9e67d8dc).
+        if (old_bag)
+        {
+            Bag* oldBag = old_bag->ToBag();
+            if (!destroyOld || !oldBag || !oldBag->IsEmpty() ||
+                oldBag->GetTemplate()->ContainerSlots >= newProto->ContainerSlots)
+                continue;
+        }
 
         uint16 dest;
         if (!CanEquipUnseenItem(slot, dest, newItemId))
             continue;
 
-        if (old_bag && destroyOld)
+        if (old_bag)
             bot->DestroyItem(INVENTORY_SLOT_BAG_0, slot, true);
 
-        if (old_bag)
-            continue;
-
         bot->EquipNewItem(dest, newItemId, true);
-        // if (newItem)
-        // {
-        //     newItem->AddToWorld();
-        //     newItem->AddToUpdateQueueOf(bot);
-        // }
     }
 }
 
