@@ -50,9 +50,20 @@ void EquipAction::EquipItems(ItemIds ids)
 {
     for (ItemIds::iterator i = ids.begin(); i != ids.end(); i++)
     {
+        // The copy that scored as an upgrade (SelectInventoryItemsToEquip), not the first one of that id: two copies
+        // with other random properties do not score the same. Ported from SquidBots (Zyth45/mod-playerbots 8763ccaf).
+        auto const chosen = chosenCopies.find(*i);
+        Item* item = chosen != chosenCopies.end() ? bot->GetItemByGuid(chosen->second) : nullptr;
+        if (item && !item->IsEquipped())
+        {
+            EquipItem(item);
+            continue;
+        }
+
         FindItemByIdVisitor visitor(*i);
         EquipItem(&visitor);
     }
+    chosenCopies.clear();
 }
 
 // Return bagslot with smalest bag.
@@ -338,6 +349,7 @@ ItemIds EquipAction::SelectInventoryItemsToEquip()
     IterateItems(&visitor, ITERATE_ITEMS_IN_BAGS);
 
     ItemIds items;
+    chosenCopies.clear();
     for (auto i = visitor.items.begin(); i != visitor.items.end(); ++i)
     {
         Item* item = *i;
@@ -367,7 +379,10 @@ ItemIds EquipAction::SelectInventoryItemsToEquip()
         // item on every pass.
         ItemUsage usage = AI_VALUE2(ItemUsage, "item upgrade", itemUsageParam);
         if (usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE)
+        {
             items.insert(itemId);
+            chosenCopies.emplace(itemId, item->GetGUID());  // the first copy of that id that is an upgrade
+        }
     }
     return items;
 }

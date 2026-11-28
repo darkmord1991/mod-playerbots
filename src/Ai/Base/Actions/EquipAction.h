@@ -11,6 +11,8 @@
 #include "InventoryAction.h"
 #include "Item.h"
 
+#include <unordered_map>
+
 class FindItemVisitor;
 class Item;
 class PlayerbotAI;
@@ -28,6 +30,9 @@ private:
     void EquipItem(FindItemVisitor* visitor);
     uint8 GetSmallestBagSlot();
     void EquipItem(Item* item);
+
+    // The copy of each item id that scored as an upgrade in SelectInventoryItemsToEquip; EquipItems puts it on.
+    std::unordered_map<uint32, ObjectGuid> chosenCopies;
 };
 
 class EquipUpgradesPacketAction : public EquipAction
