@@ -66,6 +66,11 @@ MountData CollectMountData(Player const* bot)
     return data;
 }
 
+bool CheckMountStateAction::IsLootTargetInRange()
+{
+    return AI_VALUE(bool, "can loot");
+}
+
 bool CheckMountStateAction::Execute(Event /*event*/)
 {
     // Forced flight dismount:
@@ -121,11 +126,13 @@ bool CheckMountStateAction::Execute(Event /*event*/)
 
     bool inBattleground = bot->InBattleground();
     bool const noRealMaster = (!master || master == bot);
+    // Dismounting sends SMSG_FORCE_RUN_SPEED_CHANGE, which re-runs this action; don't remount over in-range loot.
+    bool const lootTargetInRange = IsLootTargetInRange();
 
     // If there is a master and bot not in BG, follow master's mount state regardless of group leader
     if (!noRealMaster && !inBattleground)
     {
-        if (ShouldFollowMasterMountState(master, noAttackers, shouldMount))
+        if (ShouldFollowMasterMountState(master, noAttackers, shouldMount) && !lootTargetInRange)
             return Mount();
 
         else if (ShouldDismountForMaster(master) && bot->IsMounted())
@@ -139,7 +146,7 @@ bool CheckMountStateAction::Execute(Event /*event*/)
 
     // No real master (random bot or SelfBot) OR bot in BG
     if ((noRealMaster || inBattleground) && !bot->IsMounted() &&
-        noAttackers && shouldMount && !bot->IsInCombat())
+        noAttackers && shouldMount && !bot->IsInCombat() && !lootTargetInRange)
         return Mount();
 
     if (!bot->IsFlying() && shouldDismount && bot->IsMounted() &&
@@ -362,7 +369,7 @@ void CheckMountStateAction::LoadPreferredMounts()
         Field* fields = result->Fetch();
         uint32 guid = fields[0].Get<uint32>();
         uint32 spellId = fields[1].Get<uint32>();
-        uint32 mountType = fields[2].Get<uint32>();
+        uint8 mountType = fields[2].Get<uint8>();
 
         if (mountType == 0)
             mountCache[guid].groundMounts.push_back(spellId);

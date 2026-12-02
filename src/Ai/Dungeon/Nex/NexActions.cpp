@@ -5,7 +5,9 @@
  */
 
 #include "NexActions.h"
+#include "NexTriggers.h"
 #include "Playerbots.h"
+#include "ThreatHelpers.h"
 
 bool MoveFromWhirlwindAction::Execute(Event /*event*/)
 {
@@ -17,26 +19,25 @@ bool MoveFromWhirlwindAction::Execute(Event /*event*/)
     {
         case DUNGEON_DIFFICULTY_NORMAL:
             if (faction == TEAM_ALLIANCE)
-                boss = AI_VALUE2(Unit*, "find target", "horde commander");
+                boss = FindThreatTarget(bot, "horde commander");
 
             else // TEAM_HORDE
-                boss = AI_VALUE2(Unit*, "find target", "alliance commander");
+                boss = FindThreatTarget(bot, "alliance commander");
 
             break;
         case DUNGEON_DIFFICULTY_HEROIC:
         case DUNGEON_DIFFICULTY_EPIC: // DarkChaos Mythic spawns the heroic creatures
             if (faction == TEAM_ALLIANCE)
-                boss = AI_VALUE2(Unit*, "find target", "commander kolurg");
+                boss = FindThreatTarget(bot, "commander kolurg");
 
             else // TEAM_HORDE
-                boss = AI_VALUE2(Unit*, "find target", "commander stoutbeard");
+                boss = FindThreatTarget(bot, "commander stoutbeard");
 
             break;
         default:
             break;
     }
 
-    // Ensure boss is valid before accessing its methods
     if (!boss)
         return false;
 
@@ -46,16 +47,15 @@ bool MoveFromWhirlwindAction::Execute(Event /*event*/)
     if (bossDistance > targetDist)
         return false;
 
-    // Move away from the boss to avoid Whirlwind
     return MoveAway(boss, targetDist - bossDistance);
 }
 
 bool FirebombSpreadAction::Execute(Event /*event*/)
 {
-    Unit* boss = AI_VALUE2(Unit*, "find target", "grand magus telestra");
+    if (!FindThreatTarget(bot, "grand magus telestra")) { return false; }
+
     float radius = 5.0f;
     float targetDist = radius + 1.0f;
-    if (!boss) { return false; }
 
     GuidVector members = AI_VALUE(GuidVector, "group members");
     for (auto& member : members)
@@ -120,9 +120,6 @@ bool ChaoticRiftTargetAction::isUseful() { return !PlayerbotAI::IsHeal(bot); }
 bool ChaoticRiftTargetAction::Execute(Event /*event*/)
 {
     Unit* chaoticRift = nullptr;
-
-    // Target is not findable from threat table using AI_VALUE2(),
-    // therefore need to search manually for the unit name
     GuidVector targets = AI_VALUE(GuidVector, "possible targets no los");
 
     for (auto i = targets.begin(); i != targets.end(); ++i)
@@ -142,14 +139,14 @@ bool ChaoticRiftTargetAction::Execute(Event /*event*/)
 
 bool DodgeSpikesAction::isUseful()
 {
-    Unit* boss = AI_VALUE2(Unit*, "find target", "ormorok the tree-shaper");
+    Unit* boss = FindThreatTarget(bot, "ormorok the tree-shaper");
     if (!boss) { return false; }
 
     return bot->GetExactDist2d(boss) > 0.5f;
 }
 bool DodgeSpikesAction::Execute(Event /*event*/)
 {
-    Unit* boss = AI_VALUE2(Unit*, "find target", "ormorok the tree-shaper");
+    Unit* boss = FindThreatTarget(bot, "ormorok the tree-shaper");
     if (!boss) { return false; }
 
     return Move(bot->GetAngle(boss), bot->GetExactDist2d(boss) - 0.3f);
@@ -163,5 +160,4 @@ bool IntenseColdJumpAction::Execute(Event /*event*/)
     // Adding extra Z offset causes floating, and appears to scale the jump speed based on Z difference.
     // Probably best to revisit once bot movement is improved
     return JumpTo(bot->GetMap()->GetId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 0.01f);
-    // bot->GetMotionMaster()->MoveFall();
 }
