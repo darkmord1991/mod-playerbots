@@ -334,6 +334,33 @@ PlayerbotAI::~PlayerbotAI()
         PlayerbotsMgr::instance().RemovePlayerBotData(bot->GetGUID(), true);
 }
 
+namespace
+{
+    // MoveFall sets MOVEMENTFLAG_FALLING on a player and only the client's landing packet clears it; on a bot it
+    // stayed, and isMoving() with it: no mount, food, cast-time spell or RPG travel. From SquidBots (Zyth45 e66483fd).
+    void ClearStaleFall(Player* bot)
+    {
+        constexpr float LANDED_MAX_HEIGHT = 2.0f;
+
+        if (!bot->HasUnitMovementFlag(MOVEMENTFLAG_FALLING | MOVEMENTFLAG_FALLING_FAR))
+            return;
+
+        if (bot->IsFlying() || bot->IsInFlight() || bot->IsInWater())
+            return;
+
+        if (bot->movespline->Initialized() && !bot->movespline->Finalized())
+            return;
+
+        float const groundZ = bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        if (groundZ <= INVALID_HEIGHT || bot->GetPositionZ() - groundZ > LANDED_MAX_HEIGHT)
+            return;
+
+        bot->RemoveUnitMovementFlag(MOVEMENTFLAG_FALLING | MOVEMENTFLAG_FALLING_FAR);
+        LOG_DEBUG("playerbots", "Bot {} landed: stale falling flag cleared at ({}, {}, {}) map {}", bot->GetName(),
+                  bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
+    }
+}
+
 void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 {
     // Handle the AI check delay
@@ -349,6 +376,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     // Bots send no movement opcodes, so m_lastFallZ stays frozen and Player::IsFalling() (a Z test
     // against it) blocks LFG teleports. Unit::IsFalling() is the flag test, so real falls keep theirs.
+    ClearStaleFall(bot);
     if (!bot->Unit::IsFalling())
         bot->SetFallInformation(0, bot->GetPositionZ());
 

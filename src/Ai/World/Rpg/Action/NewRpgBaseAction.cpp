@@ -15,6 +15,7 @@
 #include "GossipDef.h"
 #include "GridTerrainData.h"
 #include "IVMapMgr.h"
+#include "MoveSpline.h"
 #include "NewRpgHelpers.h"
 #include "NewRpgInfo.h"
 #include "QuestLevelRules.h"
@@ -124,7 +125,9 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
     if (!newDest)
     {
         LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
-        if (bot->isMoving() && lastMove.lastMoveToMapId == bot->GetMapId())
+        // The spline, not isMoving(): a stale movement flag kept that true with no walk left, past the stuck check
+        bool const walking = bot->movespline->Initialized() && !bot->movespline->Finalized();
+        if (walking && lastMove.lastMoveToMapId == bot->GetMapId())
         {
             float remaining = bot->GetExactDist(lastMove.lastMoveToX, lastMove.lastMoveToY, lastMove.lastMoveToZ);
             if (remaining > 10.0f)
