@@ -9,7 +9,6 @@
 
 #include "PartyMemberValue.h"
 
-class MinValueCalculator;
 class Pet;
 class PlayerbotAI;
 class Unit;
@@ -25,9 +24,17 @@ public:
 protected:
     Unit* Calculate() override;
     bool Check(Unit* player) override;
+    virtual bool IsLastResort(Unit* unit);
+};
 
-private:
-    void Probe(MinValueCalculator& calc, Unit* unit, float probeValue);
+class PartyMemberToShield : public PartyMemberToHeal
+{
+public:
+    PartyMemberToShield(PlayerbotAI* botAI) : PartyMemberToHeal(botAI, "party member to shield") {}
+
+protected:
+    bool Check(Unit* player) override;
+    bool IsLastResort(Unit* unit) override;
 };
 
 class PartyMemberToProtect : public PartyMemberValue

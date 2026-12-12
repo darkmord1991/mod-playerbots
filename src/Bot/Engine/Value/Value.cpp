@@ -194,3 +194,11 @@ void UnitManualSetValue::Reset()
     ManualSetValue<Unit*>::Reset();
     _guid = defaultValue ? defaultValue->GetGUID() : ObjectGuid::Empty;
 }
+
+std::string const DisperseDistanceValue::Save() { return std::to_string(value); }
+
+bool DisperseDistanceValue::Load(std::string const text)
+{
+    value = atof(text.c_str());
+    return true;
+}
