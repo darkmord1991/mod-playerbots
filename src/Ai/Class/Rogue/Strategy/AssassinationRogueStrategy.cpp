@@ -76,15 +76,6 @@ void AssassinationRogueStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
 
     triggers.push_back(
         new TriggerNode(
-            "high energy available",
-            {
-                NextAction("mutilate", ACTION_NORMAL + 3)
-            }
-        )
-    );
-
-    triggers.push_back(
-        new TriggerNode(
             "hunger for blood",
             {
                 NextAction("hunger for blood", ACTION_HIGH + 6),
@@ -97,6 +88,15 @@ void AssassinationRogueStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
             "slice and dice",
             {
                 NextAction("slice and dice", ACTION_HIGH + 5),
+            }
+        )
+    );
+
+    triggers.push_back(
+        new TriggerNode(
+            "rupture for hunger",
+            {
+                NextAction("rupture", ACTION_HIGH + 4)
             }
         )
     );
@@ -121,4 +121,13 @@ void AssassinationRogueStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
     );
 
     // No Expose Armor: cast at 1-3 combo points it took the finishers, and it does not stack with Sunder Armor.
+
+    triggers.push_back(
+        new TriggerNode(
+            "high energy available",
+            {
+                NextAction("mutilate", ACTION_NORMAL + 3)
+            }
+        )
+    );
 }
