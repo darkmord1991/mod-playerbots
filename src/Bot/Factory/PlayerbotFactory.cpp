@@ -46,6 +46,8 @@
 #include "World.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <mutex>
 #include <unordered_set>
 #include <utility>
@@ -2592,6 +2594,61 @@ void PlayerbotFactory::InitEquipment(bool incremental, bool second_chance)
         }
     }
 
+    struct SlotPick
+    {
+        uint32 itemId = 0;
+        int32 randomProp = 0;
+        float score = -1.0f;
+    };
+
+    // Pick at random among the wearable candidates that score at least RandomGearScoreRatio of the best one
+    // and at least minScore.
+    auto pickItemForSlot = [&](uint8 slot, std::vector<std::pair<uint32, int32>> const& ids, float minScore) -> SlotPick
+    {
+        std::vector<SlotPick> ranked;
+        ranked.reserve(ids.size());
+        uint8 const preferredArmorType =
+            sPlayerbotAIConfig.PreferClassArmorType ? GetPreferredArmorType(bot->getClass()) : 0;
+        for (auto const& [itemId, randomProp] : ids)
+        {
+            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+            float score = calculator.CalculateItem(itemId, randomProp, slot);
+            if (score > 0.0f && proto && proto->Class == ITEM_CLASS_ARMOR && preferredArmorType != 0 &&
+                proto->SubClass == preferredArmorType)
+                score *= 3.0f;
+            ranked.push_back({itemId, randomProp, score});
+        }
+
+        std::stable_sort(ranked.begin(), ranked.end(),
+                         [](SlotPick const& a, SlotPick const& b) { return a.score > b.score; });
+
+        float const scoreRatio = std::clamp(sPlayerbotAIConfig.RandomGearScoreRatio, 0.0f, 1.0f);
+        std::vector<SlotPick> wearable;
+        for (SlotPick const& candidate : ranked)
+        {
+            if (candidate.score <= -1.0f || candidate.score < minScore)
+                break;
+            // The first wearable item has the best score. If that score is 0 or less, the bot uses only that item.
+            if (!wearable.empty() &&
+                (wearable.front().score <= 0.0f || candidate.score < wearable.front().score * scoreRatio))
+                break;
+            // Do the expensive equip checks only on the items that are in the score range.
+            if (!CanEquipItem(sObjectMgr->GetItemTemplate(candidate.itemId)))
+                continue;
+            uint16 dest;
+            if (!CanEquipUnseenItem(slot, dest, candidate.itemId))
+                continue;
+            wearable.push_back(candidate);
+            // A ratio of 1 keeps the first best item, so ties do not add randomness.
+            if (scoreRatio >= 1.0f)
+                break;
+        }
+
+        if (wearable.empty())
+            return {};
+        return wearable[urand(0, uint32(wearable.size()) - 1)];
+    };
+
     for (int32 slot : initSlotsOrder)
     {
         if (slot == EQUIPMENT_SLOT_TABARD || slot == EQUIPMENT_SLOT_BODY)
@@ -2768,38 +2825,31 @@ void PlayerbotFactory::InitEquipment(bool incremental, bool second_chance)
             continue;
         }
 
-        float bestScoreForSlot = -1;
-        uint32 bestItemForSlot = 0;
-        int32 bestRandomPropForSlot = 0;
-        for (size_t index = 0; index < ids.size(); index++)
+        // An incremental upgrade must score at least 1.2 times the equipped item.
+        float minScore = std::numeric_limits<float>::lowest();
+        if (incremental && oldItem)
         {
-            uint32 newItemId = ids[index].first;
-            int32 newItemProp = ids[index].second;
-
-            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(newItemId);
-
-            float cur_score = calculator.CalculateItem(newItemId, newItemProp, slot);
-
-            if (cur_score > 0.0f && proto && proto->Class == ITEM_CLASS_ARMOR && sPlayerbotAIConfig.PreferClassArmorType)
-            {
-                uint8 preferredArmorType = GetPreferredArmorType(bot->getClass());
-                if (preferredArmorType != 0 && proto->SubClass == preferredArmorType)
-                    cur_score *= 3.0f;  // 3x multiplier for preferred armor type
-            }
-
-            if (cur_score > bestScoreForSlot)
-            {
-                // delay heavy check to here
-                if (!CanEquipItem(proto))
-                    continue;
-                uint16 dest;
-                if (!CanEquipUnseenItem(slot, dest, newItemId))
-                    continue;
-                bestScoreForSlot = cur_score;
-                bestItemForSlot = newItemId;
-                bestRandomPropForSlot = newItemProp;
-            }
+            float const oldScore =
+                calculator.CalculateItem(oldItem->GetEntry(), oldItem->GetItemRandomPropertyId(), slot);
+            ItemTemplate const* oldProto = oldItem->GetTemplate();
+            // DarkChaos: the candidates of a shield tank's off hand are shields only, and no shield outscores the
+            // weapon it has to replace.
+            bool const shieldOverWeapon = slot == EQUIPMENT_SLOT_OFFHAND && PlayerbotAI::KeepsOffhandForShield(bot) &&
+                                          oldProto->InventoryType != INVTYPE_SHIELD;
+            // DarkChaos: above 80 a stale item (DCStaleGear.LevelGap behind the bot) gives way to anything better.
+            // The 1.2x bar takes 40-50 item levels: bots at 146-160 wore 448 against the reference curve's 490.
+            uint32 const staleGap = sPlayerbotAIConfig.DCStaleGearLevelGap;
+            bool const staleOld = staleGap && sPlayerbotAIConfig.DCStaleGearMinLevel &&
+                                  bot->GetLevel() >= sPlayerbotAIConfig.DCStaleGearMinLevel &&
+                                  oldProto->Quality != ITEM_QUALITY_HEIRLOOM &&
+                                  oldProto->RequiredLevel + staleGap <= bot->GetLevel();
+            if (!shieldOverWeapon)
+                minScore = staleOld ? std::nextafter(oldScore, std::numeric_limits<float>::max()) : 1.2f * oldScore;
         }
+
+        SlotPick const pick = pickItemForSlot(slot, ids, minScore);
+        uint32 const bestItemForSlot = pick.itemId;
+        int32 const bestRandomPropForSlot = pick.randomProp;
 
         if (bestItemForSlot == 0)
         {
@@ -2809,26 +2859,6 @@ void PlayerbotFactory::InitEquipment(bool incremental, bool second_chance)
         if (!CanEquipUnseenItem(slot, dest, bestItemForSlot))
         {
             continue;
-        }
-
-        if (incremental && oldItem)
-        {
-            // DarkChaos: the candidates of a shield tank's off hand are shields only, and no shield outscores the
-            // weapon it has to replace.
-            bool const shieldOverWeapon = slot == EQUIPMENT_SLOT_OFFHAND && PlayerbotAI::KeepsOffhandForShield(bot) &&
-                                          oldItem->GetTemplate()->InventoryType != INVTYPE_SHIELD;
-            float old_score = calculator.CalculateItem(oldItem->GetEntry(), oldItem->GetItemRandomPropertyId(), slot);
-            // DarkChaos: above 80 a stale item (DCStaleGear.LevelGap behind the bot) gives way to anything better.
-            // The 1.2x bar takes 40-50 item levels: bots at 146-160 wore 448 against the reference curve's 490.
-            ItemTemplate const* oldProto = oldItem->GetTemplate();
-            uint32 const staleGap = sPlayerbotAIConfig.DCStaleGearLevelGap;
-            bool const staleOld = staleGap && sPlayerbotAIConfig.DCStaleGearMinLevel &&
-                                  bot->GetLevel() >= sPlayerbotAIConfig.DCStaleGearMinLevel &&
-                                  oldProto->Quality != ITEM_QUALITY_HEIRLOOM &&
-                                  oldProto->RequiredLevel + staleGap <= bot->GetLevel();
-            bool const tooSmall = staleOld ? bestScoreForSlot <= old_score : bestScoreForSlot < 1.2f * old_score;
-            if (!shieldOverWeapon && tooSmall)
-                continue;
         }
         if (oldItem)
         {
@@ -2902,38 +2932,9 @@ void PlayerbotFactory::InitEquipment(bool incremental, bool second_chance)
             if (ids.empty())
                 continue;
 
-            float bestScoreForSlot = -1;
-            uint32 bestItemForSlot = 0;
-            int32 bestRandomPropForSlot = 0;
-            for (size_t index = 0; index < ids.size(); index++)
-            {
-                uint32 newItemId = ids[index].first;
-                int32 newItemProp = ids[index].second;
-
-                ItemTemplate const* proto = sObjectMgr->GetItemTemplate(newItemId);
-
-                float cur_score = calculator.CalculateItem(newItemId, newItemProp, slot);
-
-                if (cur_score > 0.0f && proto && proto->Class == ITEM_CLASS_ARMOR && sPlayerbotAIConfig.PreferClassArmorType)
-                {
-                    uint8 preferredArmorType = GetPreferredArmorType(bot->getClass());
-                    if (preferredArmorType != 0 && proto->SubClass == preferredArmorType)
-                        cur_score *= 3.0f;  // 3x multiplier for preferred armor type
-                }
-
-                if (cur_score > bestScoreForSlot)
-                {
-                    // delay heavy check to here
-                    if (!CanEquipItem(proto))
-                        continue;
-                    uint16 dest;
-                    if (!CanEquipUnseenItem(slot, dest, newItemId))
-                        continue;
-                    bestScoreForSlot = cur_score;
-                    bestItemForSlot = newItemId;
-                    bestRandomPropForSlot = newItemProp;
-                }
-            }
+            SlotPick const pick = pickItemForSlot(slot, ids, std::numeric_limits<float>::lowest());
+            uint32 const bestItemForSlot = pick.itemId;
+            int32 const bestRandomPropForSlot = pick.randomProp;
 
             if (bestItemForSlot == 0)
                 continue;

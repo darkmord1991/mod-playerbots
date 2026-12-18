@@ -438,6 +438,7 @@ public:
     static bool HandlesMasterIncomingOpcode(uint16 opcode);
     static bool HandlesMasterOutgoingOpcode(uint16 opcode);
     void HandleTeleportAck();
+    void TeleportTo(WorldLocation loc, bool resetAI = false);
     void ChangeEngine(BotState type);
     void ChangeEngineOnCombat();
     void ChangeEngineOnNonCombat();

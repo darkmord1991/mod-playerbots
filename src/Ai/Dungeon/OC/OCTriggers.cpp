@@ -28,7 +28,7 @@ bool DrakosUnstableSphereTrigger::IsActive()
 
 bool OculusPortalTrigger::IsActive()
 {
-    if (bot->GetMapId() != OCULUS_MAP_ID)
+    if (bot->GetMapId() != MAP_THE_OCULUS)
         return false;
 
     // On a drake the bot flies to the master instead of walking to the portal.
@@ -36,7 +36,7 @@ bool OculusPortalTrigger::IsActive()
         return false;
 
     Player* master = botAI->GetMaster();
-    if (!master || master->GetMapId() != OCULUS_MAP_ID)
+    if (!master || master->GetMapId() != MAP_THE_OCULUS)
         return false;
 
     // Master (or the drake carrying him) already crossed over, bot has not.

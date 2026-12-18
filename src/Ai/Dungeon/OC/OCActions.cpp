@@ -45,7 +45,7 @@ bool OculusUsePortalAction::Execute(Event /*event*/)
     if (!portal)
     {
         // Portal grid not loaded yet - walk the ring towards its known spawn.
-        return MoveTo(OCULUS_MAP_ID, OCULUS_NEXUS_PORTAL_POSITION.GetPositionX(),
+        return MoveTo(MAP_THE_OCULUS, OCULUS_NEXUS_PORTAL_POSITION.GetPositionX(),
                       OCULUS_NEXUS_PORTAL_POSITION.GetPositionY(), OCULUS_NEXUS_PORTAL_POSITION.GetPositionZ());
     }
 
@@ -58,7 +58,7 @@ bool OculusUsePortalAction::Execute(Event /*event*/)
     return true;
 }
 
-bool MountDrakeAction::isPossible() { return bot->GetMapId() == OCULUS_MAP_ID; }
+bool MountDrakeAction::isPossible() { return bot->GetMapId() == MAP_THE_OCULUS; }
 bool MountDrakeAction::Execute(Event /*event*/)
 {
     std::map<int32, int32> drakeAssignments;

@@ -17,8 +17,13 @@
 #include <map>
 #include <random>
 
+// This include must come after the core headers. On MSVC, <math.h> gives M_PI only when
+// _USE_MATH_DEFINES is set before it. Define.h (included through AiObject.h) sets it.
+#include <cmath>
+
 class Creature;
 class GuidPosition;
+class PathGenerator;
 class ObjectGuid;
 class Quest;
 class Player;
@@ -32,6 +37,24 @@ class Vector2;
 class Vector3;
 class Vector4;
 }  // namespace G3D
+
+enum class PathProbeStop : uint8
+{
+    Arrived,
+    NoPath,
+    NoProgress,
+    MaxSteps,
+    NoUnit
+};
+
+struct PathProbeInfo
+{
+    uint32 steps = 0;
+    uint32 lastPathType = 0;
+    PathProbeStop stop = PathProbeStop::NoUnit;
+};
+
+char const* PathProbeStopName(PathProbeStop stop);
 
 // Constructor types for WorldPosition
 enum WorldPositionConst
@@ -77,8 +100,6 @@ struct QuestContainer
     std::vector<QuestTravelDestination*> questObjectives;
 };
 
-typedef std::pair<int32, int32> mGridCoord;
-
 // Extension of WorldLocation with distance functions.
 class WorldPosition : public WorldLocation
 {
@@ -98,7 +119,6 @@ public:
     WorldPosition(std::vector<WorldPosition> list, WorldPositionConst conType);
     WorldPosition(uint32 mapid, GridCoord grid);
     WorldPosition(uint32 mapid, CellCoord cell);
-    WorldPosition(uint32 mapid, mGridCoord grid);
 
     //Setters
     void set(WorldLocation const& pos);
@@ -137,6 +157,10 @@ public:
     bool isOverworld();
     bool isInWater();
     bool isUnderWater();
+    bool isDarkWater();
+    // Snaps Z to the water surface (level + 0.5y). Returns false if the point is not in or under
+    // water, or if the water level is not available.
+    bool setAtWaterSurface();
     bool IsValid();
 
     WorldPosition relPoint(WorldPosition* center);
@@ -228,6 +252,25 @@ public:
 
     float getAngleBetween(WorldPosition dir1, WorldPosition dir2) { return abs(getAngleTo(dir1) - getAngleTo(dir2)); }
 
+    // Returns t, where p1 + t*(p2-p1) is the projection of this point. 0<t<1 is between p1 and p2.
+    float projectOnSegment(WorldPosition const& p1, WorldPosition const& p2) const
+    {
+        if (p1.GetMapId() != p2.GetMapId() || p1.GetMapId() != GetMapId())
+            return 0.0f;
+
+        float dx = p2.GetPositionX() - p1.GetPositionX();
+        float dy = p2.GetPositionY() - p1.GetPositionY();
+        float dz = p2.GetPositionZ() - p1.GetPositionZ();
+
+        float lenSq = dx * dx + dy * dy + dz * dz;
+        if (lenSq == 0.0f)
+            return 0.0f;
+
+        return ((GetPositionX() - p1.GetPositionX()) * dx +
+                (GetPositionY() - p1.GetPositionY()) * dy +
+                (GetPositionZ() - p1.GetPositionZ()) * dz) / lenSq;
+    }
+
     WorldPosition lastInRange(std::vector<WorldPosition> list, float minDist = -1.f, float maxDist = -1.f);
     WorldPosition firstOutRange(std::vector<WorldPosition> list, float minDist = -1.f, float maxDist = -1.f);
 
@@ -260,21 +303,6 @@ public:
     std::vector<WorldPosition> fromCellCoord(CellCoord cellCoord);
     std::vector<WorldPosition> gridFromCellCoord(CellCoord cellCoord);
 
-    mGridCoord getmGridCoord()
-    {
-        return std::make_pair((int32)(CENTER_GRID_ID - GetPositionX() / SIZE_OF_GRIDS),
-                              (int32)(CENTER_GRID_ID - GetPositionY() / SIZE_OF_GRIDS));
-    }
-
-    std::vector<mGridCoord> getmGridCoords(WorldPosition secondPos);
-    std::vector<WorldPosition> frommGridCoord(mGridCoord GridCoord);
-
-    void loadMapAndVMap(uint32 mapId, uint8 x, uint8 y);
-
-    void loadMapAndVMap() { loadMapAndVMap(GetMapId(), getmGridCoord().first, getmGridCoord().second); }
-
-    void loadMapAndVMaps(WorldPosition secondPos);
-
     // Display functions
     WorldPosition getDisplayLocation();
     float getDisplayX() { return getDisplayLocation().GetPositionY() * -1.0; }
@@ -288,8 +316,11 @@ public:
     std::vector<WorldPosition> fromPointsArray(std::vector<G3D::Vector3> path);
 
     // Pathfinding
-    std::vector<WorldPosition> getPathStepFrom(WorldPosition startPos, Unit* bot);
-    std::vector<WorldPosition> getPathFromPath(std::vector<WorldPosition> startPath, Unit* bot, uint8 maxAttempt = 40);
+    std::vector<WorldPosition> getPathStepFrom(WorldPosition startPos, PathGenerator& pathfinder);
+    std::vector<WorldPosition> getPathFromPath(std::vector<WorldPosition> startPath, Unit* bot, uint8 maxAttempt = 40,
+                                               PathProbeInfo* info = nullptr);
+
+    bool GetNavMeshOffset(Unit* unit, float& horizontal, float& vertical) const;
 
     std::vector<WorldPosition> getPathFrom(WorldPosition startPos, Unit* bot)
     {
@@ -298,10 +329,22 @@ public:
 
     std::vector<WorldPosition> getPathTo(WorldPosition endPos, Unit* bot) { return endPos.getPathFrom(*this, bot); }
 
-    bool isPathTo(std::vector<WorldPosition> path, float maxDistance = sPlayerbotAIConfig.TargetPosRecalcDistance)
+    // Horizontal and vertical limits are separate, so that a path to a roof or floor below does not pass.
+    // maxDistance 0 means TargetPosRecalcDistance.
+    bool isPathTo(std::vector<WorldPosition> const& path, float const maxDistance = 0.0f,
+                  float const maxZDistance = 2.0f) const
     {
-        return !path.empty() && distance(path.back()) < maxDistance;
-    };
+        if (path.empty())
+            return false;
+        WorldPosition const& back = path.back();
+        if (back.GetMapId() != GetMapId())
+            return false;
+        float const realMax = maxDistance > 0.0f ? maxDistance
+                                                 : sPlayerbotAIConfig.TargetPosRecalcDistance;
+        if (GetExactDist2dSq(&back) >= realMax * realMax)
+            return false;
+        return std::fabs(back.GetPositionZ() - GetPositionZ()) < maxZDistance;
+    }
     bool cropPathTo(std::vector<WorldPosition>& path, float maxDistance = sPlayerbotAIConfig.TargetPosRecalcDistance);
     bool canPathTo(WorldPosition endPos, Unit* bot) { return endPos.isPathTo(getPathTo(endPos, bot)); }
 
@@ -502,15 +545,17 @@ public:
         radiusMin = radiusMin1;
         radiusMax = radiusMax1;
     }
-    TravelDestination(std::vector<WorldPosition*> points1, float radiusMin1, float radiusMax1)
-    {
-        points = points1;
-        radiusMin = radiusMin1;
-        radiusMax = radiusMax1;
-    }
-    virtual ~TravelDestination() = default;
+    TravelDestination(TravelDestination const&) = delete;
+    TravelDestination& operator=(TravelDestination const&) = delete;
+    virtual ~TravelDestination();
 
-    void addPoint(WorldPosition* pos) { points.push_back(pos); }
+    void addPoint(WorldPosition* pos)
+    {
+        if (!pos)
+            return;
+
+        points.push_back(new WorldPosition(*pos));
+    }
 
     void setExpireDelay(uint32 delay) { expireDelay = delay; }
 
@@ -674,7 +719,7 @@ public:
     bool isActive(Player* bot) override;
     virtual CreatureTemplate const* GetCreatureTemplate();
     std::string const getName() override { return "RpgTravelDestination"; }
-    int32 getEntry() override { return 0; }
+    int32 getEntry() override { return entry; }
     std::string const getTitle() override;
 
 protected:
@@ -851,6 +896,9 @@ public:
     {
         WorldLocation loc;
         uint32 entry;
+        // DarkChaos (bankers): stock capitals serve both here: RandomTeleport drops an enemy capital by its zone team.
+        bool forHorde = true;
+        bool forAlliance = true;
     };
 
     struct FlightMasterInfo
@@ -878,7 +926,6 @@ public:
     }
 
     void Clear();
-    void LoadQuestTravelTable();
 
     // Navigation
     void Init();
@@ -950,24 +997,11 @@ public:
     NullTravelDestination* nullTravelDestination = new NullTravelDestination();
     WorldPosition* nullWorldPosition = new WorldPosition();
 
-    void addBadVmap(uint32 mapId, uint8 x, uint8 y) { badVmap.push_back(std::make_tuple(mapId, x, y)); }
-
-    void addBadMmap(uint32 mapId, uint8 x, uint8 y) { badMmap.push_back(std::make_tuple(mapId, x, y)); }
-
-    bool isBadVmap(uint32 mapId, uint8 x, uint8 y)
-    {
-        return std::find(badVmap.begin(), badVmap.end(), std::make_tuple(mapId, x, y)) != badVmap.end();
-    }
-
-    bool isBadMmap(uint32 mapId, uint8 x, uint8 y)
-    {
-        return std::find(badMmap.begin(), badMmap.end(), std::make_tuple(mapId, x, y)) != badMmap.end();
-    }
+    Unit* GetPathingCreature(uint32 mapId);
+    void ReleasePathingCreatures();
 
     void printGrid(uint32 mapId, int x, int y, std::string const type);
     void printObj(WorldObject* obj, std::string const type);
-
-    void logQuestError(uint32 errorNr, Quest* quest, uint32 objective = 0, uint32 unitId = 0, uint32 itemId = 0);
 
     std::vector<uint32> avoidLoaded;
 
@@ -978,8 +1012,6 @@ public:
 
     std::unordered_map<uint32, ExploreTravelDestination*> exploreLocs;
     std::unordered_map<uint32, QuestContainer*> quests;
-
-    std::vector<std::tuple<uint32, uint8, uint8>> badVmap, badMmap;
 
     std::unordered_map<std::pair<uint32, uint32>, std::vector<mapTransfer>, boost::hash<std::pair<uint32, uint32>>>
         mapTransfersMap;
@@ -998,6 +1030,8 @@ private:
     void PrepareZone2LevelBracket();
     void PrepareDestinationCache();
     void PrepareQuestGiverTeleportIndex();
+    bool destinationCachesReady = false;
+    std::unordered_map<uint32, Creature*> pathingCreatures;
 
     // Internal types
     struct LevelBracket
@@ -1012,15 +1046,6 @@ private:
     // Adds a hub for each faction it serves, for every level of that faction's bracket. Returns the levels added.
     uint32 AddHub(WorldPosition const& loc, uint32 zoneId, bool forHorde, bool forAlliance);
     void AddQuestZone(uint32 questId, uint32 zoneId);
-
-    struct BankerLocation
-    {
-        WorldLocation loc;
-        uint32 entry;
-        // Stock capitals serve both here: RandomTeleport drops an enemy capital by its zone team.
-        bool forHorde = true;
-        bool forAlliance = true;
-    };
 
     // The per-level caches only hold the levels their destinations were built for: every zone bracket
     // ends at 80, while MaxPlayerLevel on this server is higher and bots keep levelling past it. A level
@@ -1063,7 +1088,7 @@ private:
     std::map<uint32, FlightMasterInfo> hordeFlightMasterCache;
     std::map<uint8, std::vector<WorldLocation>> allianceHubsPerLevelCache;
     std::map<uint8, std::vector<WorldLocation>> hordeHubsPerLevelCache;
-    std::map<uint8, std::vector<BankerLocation>> bankerLocsPerLevelCache;
+    std::map<uint8, std::vector<NpcLocation>> bankerLocsPerLevelCache;
     std::unordered_map<uint32, WorldLocation> bankerEntryToLocation;
     std::map<uint8, std::vector<GrindSpot>> locsPerLevelCache;
     std::unordered_map<uint32, std::vector<WorldLocation>> creatureSpawnsByTemplate;

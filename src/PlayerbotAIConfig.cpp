@@ -98,7 +98,6 @@ bool PlayerbotAIConfig::Initialize()
     GlobalCoolDown = sConfigMgr->GetOption<int32>("Playerbots.GlobalCooldown", 500);
     MaxWaitForMove = sConfigMgr->GetOption<int32>("Playerbots.MaxWaitForMove", 5000);
     DisableMoveSplinePath = sConfigMgr->GetOption<int32>("Playerbots.DisableMoveSplinePath", 0);
-    MaxMovementSearchTime = sConfigMgr->GetOption<int32>("Playerbots.MaxMovementSearchTime", 3);
     ExpireActionTime = sConfigMgr->GetOption<int32>("Playerbots.ExpireActionTime", 5000);
     DispelAuraDuration = sConfigMgr->GetOption<int32>("Playerbots.DispelAuraDuration", 700);
     ReactDelay = sConfigMgr->GetOption<int32>("Playerbots.ReactDelay", 100);
@@ -184,6 +183,7 @@ bool PlayerbotAIConfig::Initialize()
     RandomGearLoweringChance = sConfigMgr->GetOption<float>("Playerbots.RandomGearLoweringChance", 0.0f);
     RandomGearQualityLimit = sConfigMgr->GetOption<int32>("Playerbots.RandomGearQualityLimit", 3);
     RandomGearScoreLimit = sConfigMgr->GetOption<int32>("Playerbots.RandomGearScoreLimit", 0);
+    RandomGearScoreRatio = sConfigMgr->GetOption<float>("Playerbots.RandomGearScoreRatio", 0.5f);
     PreferClassArmorType  = sConfigMgr->GetOption<bool>("Playerbots.PreferClassArmorType", false);
     PreferredSpecWeapons  = sConfigMgr->GetOption<bool>("Playerbots.PreferredSpecWeapons", false);
 
@@ -602,6 +602,8 @@ bool PlayerbotAIConfig::Initialize()
 
     LoadListString<std::vector<std::string>>(sConfigMgr->GetOption<std::string>("Playerbots.AllowedLogFiles", ""),
                                              AllowedLogFiles);
+    OpenLog("bot_movement.csv", "w");
+    OpenLog("pathfind_result.csv", "w");
     EnableAutoTradeOnItemMention = sConfigMgr->GetOption<bool>("Playerbots.EnableAutoTradeOnItemMention", true);
     LoadListString<std::vector<std::string>>(sConfigMgr->GetOption<std::string>("Playerbots.TradeActionExcludedPrefixes", ""),
                                              TradeActionExcludedPrefixes);
@@ -793,6 +795,9 @@ bool PlayerbotAIConfig::Initialize()
     EnableNewRpgStrategy = sConfigMgr->GetOption<bool>("Playerbots.EnableNewRpgStrategy", true);
     RpgTargetSearchDistance = sConfigMgr->GetOption<float>("Playerbots.RpgTargetSearchDistance", 150.0f);
     CollectDetailedQuestStats = sConfigMgr->GetOption<bool>("Playerbots.CollectDetailedQuestStats", false);
+    EnableTravelNodes = sConfigMgr->GetOption<bool>("Playerbots.EnableTravelNodes", true);
+    TravelNodeProbeSteps = sConfigMgr->GetOption<uint32>("Playerbots.TravelNodeProbeSteps", 10);
+    TravelNodeDirectDistance = sConfigMgr->GetOption<float>("Playerbots.TravelNodeDirectDistance", 300.0f);
 
     AzsharaCraterMaxBots = sConfigMgr->GetOption<uint32>("Playerbots.AzsharaCraterMaxBots", 100);
     AzsharaCraterGraduationLevel =
@@ -1239,12 +1244,12 @@ bool PlayerbotAIConfig::OpenLog(std::string const fileName, char const* mode)
     }
 
     file = fopen((m_logsDir + fileName).c_str(), mode);
-    fileOpen = true;
+    fileOpen = file != nullptr;
 
     logFileIt->second.first = file;
     logFileIt->second.second = fileOpen;
 
-    return true;
+    return fileOpen;
 }
 
 void PlayerbotAIConfig::Log(std::string const fileName, char const* str, ...)
