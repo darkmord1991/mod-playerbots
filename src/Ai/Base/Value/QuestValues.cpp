@@ -6,6 +6,7 @@
 
 #include "QuestValues.h"
 
+#include "DCSpawnEntries.h"
 #include "MapMgr.h"
 #include "Playerbots.h"
 #include "SharedValueContext.h"
@@ -62,11 +63,11 @@ void FindQuestObjectData::GetObjectiveEntries()
     relationMap = GAI_VALUE(entryQuestRelationMap, "entry quest relation");
 }
 
-// Every entry a spawn point can hold: the base from `creature`, plus up to two
-// `creature_multispawn` alternates rolled between on respawn. 0 = no alternate.
-static std::array<uint32, 3> SpawnEntries(CreatureData const& creData)
+// Every entry a spawn point can hold: the base from `creature`, plus the `spawn_entry` /
+// `spawn_group_entry` alternates rolled between on respawn (core #28488).
+static std::vector<uint32> SpawnEntries(CreatureData const& creData)
 {
-    return { creData.id, creData.id2, creData.id3 };
+    return DCCreatureSpawnEntries(creData);
 }
 
 // Data worker. Checks for a specific creature what quest they are needed for and puts them in the proper place in the

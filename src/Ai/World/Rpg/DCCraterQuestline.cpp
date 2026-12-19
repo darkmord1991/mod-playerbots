@@ -7,6 +7,7 @@
 #include "DCCraterQuestline.h"
 #include "BotStartLocation.h"
 #include "DCQuestSpawnIndex.h"
+#include "DCSpawnEntries.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -67,7 +68,7 @@ namespace
 
         std::vector<std::vector<uint32>> const& hubs = sPlayerbotAIConfig.DCCraterQuestlineHubs;
 
-        // Every spawn on the crater by entry. A creature spawn with creature_multispawn alternates counts
+        // Every spawn on the crater by entry. A creature spawn with spawn_entry alternates counts
         // for each of them.
         SpawnPositions creatureSpawns;
         for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
@@ -76,7 +77,7 @@ namespace
                 continue;
 
             WorldPosition const pos(mapId, data.posX, data.posY, data.posZ, data.orientation);
-            for (uint32 entry : {data.id, data.id2, data.id3})
+            for (uint32 entry : DCCreatureSpawnEntries(data))
                 if (entry)
                     creatureSpawns[entry].push_back(pos);
         }

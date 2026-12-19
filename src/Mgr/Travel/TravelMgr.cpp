@@ -14,6 +14,7 @@
 #include "Corpse.h"
 #include "Creature.h"
 #include "DCQuestSpawnIndex.h"
+#include "DCSpawnEntries.h"
 #include "DatabaseEnv.h"
 #include "GameEventMgr.h"
 #include "Log.h"
@@ -3061,7 +3062,7 @@ void TravelMgr::PrepareDestinationCache()
         // The zone hubs are filed under; it differs from areaId only on the DC leveling continents.
         uint32 const spawnZone = spawnZoneOf(dcCreatureZones, guid, mapId, areaId);
 
-        for (uint32 entry : {creatureData.id, creatureData.id2, creatureData.id3})
+        for (uint32 entry : DCCreatureSpawnEntries(creatureData))
         {
             if (!entry)
                 continue;

@@ -7,6 +7,7 @@
 #include "PlayerbotAIConfig.h"
 #include "BisListMgr.h"
 #include "Config.h"
+#include "DCSpawnEntries.h"
 #include "DBCStores.h"
 #include "NewRpgInfo.h"
 #include "Object.h"
@@ -1132,7 +1133,8 @@ namespace
         for (auto const& spawn : sObjectMgr->GetAllCreatureData())
         {
             CreatureData const& data = spawn.second;
-            if (!IsContestedGuardEntry(data.id) && !IsContestedGuardEntry(data.id2) && !IsContestedGuardEntry(data.id3))
+            std::vector<uint32> const entries = DCCreatureSpawnEntries(data);
+            if (std::none_of(entries.begin(), entries.end(), IsContestedGuardEntry))
                 continue;
 
             // the 3x3 cell lookup only sees one cell around the query point

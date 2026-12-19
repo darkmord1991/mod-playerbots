@@ -16,6 +16,7 @@
 #include "BotStartLocation.h"
 #include "DBCStores.h"
 #include "DBCStructure.h"
+#include "DCSpawnEntries.h"
 #include "GuildMgr.h"
 #include "InventoryAction.h"
 #include "Item.h"
@@ -181,11 +182,8 @@ bool HasCreatureSpawnRow(uint32 entry)
         for (auto const& itr : sObjectMgr->GetAllCreatureData())
         {
             CreatureData const& data = itr.second;
-            entries.insert(data.id);
-            if (data.id2)
-                entries.insert(data.id2);
-            if (data.id3)
-                entries.insert(data.id3);
+            for (uint32 entry : DCCreatureSpawnEntries(data))
+                entries.insert(entry);
         }
         return entries;
     }();

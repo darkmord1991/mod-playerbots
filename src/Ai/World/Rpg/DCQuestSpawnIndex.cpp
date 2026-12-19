@@ -5,6 +5,7 @@
  */
 
 #include "DCQuestSpawnIndex.h"
+#include "DCSpawnEntries.h"
 
 #include <algorithm>
 #include <array>
@@ -233,7 +234,7 @@ void Index::BuildMap(uint32 mapId)
             continue;
 
         Spawn const spawn{WorldPosition(mapId, data.posX, data.posY, data.posZ, data.orientation), data.phaseMask};
-        for (uint32 entry : {data.id, data.id2, data.id3})
+        for (uint32 entry : DCCreatureSpawnEntries(data))
             if (entry)
                 creatureSpawns[entry].push_back(spawn);
     }
@@ -403,7 +404,7 @@ std::unordered_map<uint32, SpawnList> BuildEnderSpawns()
     for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
     {
         Spawn const spawn{WorldPosition(data.mapid, data.posX, data.posY, data.posZ, data.orientation), data.phaseMask};
-        for (uint32 entry : {data.id, data.id2, data.id3})
+        for (uint32 entry : DCCreatureSpawnEntries(data))
         {
             auto const quests = entry ? creatureQuests.find(entry) : creatureQuests.end();
             if (quests != creatureQuests.end())
@@ -485,7 +486,7 @@ ObjectiveSpawns BuildObjectiveSpawns(bool withDatabase)
     size_t spawns = 0;
     for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
     {
-        for (uint32 entry : {data.id, data.id2, data.id3})
+        for (uint32 entry : DCCreatureSpawnEntries(data))
         {
             if (!entry || !creatureEntries.count(entry))
                 continue;
