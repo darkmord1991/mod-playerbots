@@ -63,9 +63,19 @@ WorldPosition const* FindEnderNear(uint32 questId, uint32 mapId, uint32 phaseMas
 WorldPosition const* FindObjectiveTargetNear(uint32 questId, int32 objectiveIdx, uint32 mapId, uint32 phaseMask,
                                              float x, float y, float radius);
 
-// The area triggers that complete the quest's exploration objective (areatrigger_involvedrelation). Empty when
-// there are none or Init() never ran.
-std::vector<uint32> const& GetExploreTriggers(uint32 questId);
+// An area trigger that gives a quest objective to the player standing in it, and that objective:
+// EXPLORE_OBJECTIVE_IDX for an exploration (areatrigger_involvedrelation, or the trigger's SmartAI action 15), else
+// the kill objective the kill credit of the trigger's SmartAI (action 33) counts for.
+struct QuestTrigger
+{
+    uint32 triggerId;
+    int32 objectiveIdx;
+};
+
+// The area triggers that give one of the quest's objectives. Teleporters, triggers on instance maps and triggers
+// whose SmartAI has an instance data, map or phase condition are left out. Empty when there are none or Init()
+// never ran.
+std::vector<QuestTrigger> const& GetQuestTriggers(uint32 questId);
 
 // Spawn positions on the map of the creatures (loot, skinning, pickpocket) and chests that give a quest item.
 // Empty when nothing there does, the item is no quest's objective, or the map is not indexed.

@@ -20,6 +20,7 @@
 #include "TravelMgr.h"
 #include <string>
 
+class GameObject;
 class Player;
 
 class TellRpgStatusAction : public NewRpgBaseAction
@@ -112,10 +113,37 @@ protected:
     bool DoIncompleteQuest(NewRpgInfo::DoQuest& data);
     bool DoCompletedQuest(NewRpgInfo::DoQuest& data);
     bool PickUpQuest(NewRpgInfo::DoQuest& data);
+    // DarkChaos: an object objective is done by using the object, which bots otherwise only do for loot: a click,
+    // or the key item of an item lock used on it.
+    struct QuestObjectOpening
+    {
+        bool opens{false};
+        uint32 keyItem{0};   // 0: a click opens it
+        uint32 keySpell{0};  // the key item's on-use spell
+    };
+    bool UseQuestObject(NewRpgInfo::DoQuest& data);
+    bool AwaitQuestObjectCredit(NewRpgInfo::DoQuest& data);
+    GameObject* FindQuestObject(NewRpgInfo::DoQuest const& data, uint32 entry);
+    QuestObjectOpening GetQuestObjectOpening(GameObject* object);
 
     const uint32 poiStayTime = 5 * MINUTE * IN_MILLISECONDS;
-    // DarkChaos: an exploration trigger the bot stands in is reported to the core at most this often.
-    const uint32 exploreReportGap = 5 * IN_MILLISECONDS;
+    // At the POI the grind and loot strategies do the work; the bot stands this long between its short steps around
+    // the point, each of which costs path searches.
+    const uint32 poiWanderPauseMin = 4 * IN_MILLISECONDS;
+    const uint32 poiWanderPauseMax = 9 * IN_MILLISECONDS;
+    // DarkChaos: a quest area trigger the bot stands in is reported to the core at most this often.
+    const uint32 triggerReportGap = 5 * IN_MILLISECONDS;
+    // Object objectives: the bot looks for a usable object this close to itself once it is this close to its
+    // point, at most this often, and leaves an object it has not reached in questObjectReachTime.
+    const float questObjectSearchRadius = 40.0f;
+    const uint32 questObjectSearchGap = 2 * IN_MILLISECONDS;
+    const uint32 questObjectReachTime = 30 * IN_MILLISECONDS;
+    // How long after a use (or after the end of its spell's cast) the bot waits for the objective's credit.
+    const uint32 questObjectCreditWait = 3 * IN_MILLISECONDS;
+    // How far from the object the bot stops to use it, and how far from a POI point an object spawn may stand to
+    // become the bot's point (POI areas such as Decryption Made Easy's span ~350 yd).
+    const float questObjectApproachDistance = 2.0f;
+    const float questObjectSpawnRadius = 200.0f;
     // How long a bot waits at a quest giver for the quest before giving up on it.
     const uint32 pickUpStayTime = 30 * IN_MILLISECONDS;
 };

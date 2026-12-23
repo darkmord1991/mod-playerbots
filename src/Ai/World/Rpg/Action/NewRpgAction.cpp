@@ -10,8 +10,10 @@
 #include "ChatHelper.h"
 #include "DBCStores.h"
 #include "DCQuestSpawnIndex.h"
+#include "GameObject.h"
 #include "GossipDef.h"
 #include "IVMapMgr.h"
+#include "Item.h"
 #include "MotionMaster.h"
 #include "MoveSpline.h"
 #include "NewRpgHelpers.h"
@@ -30,12 +32,15 @@
 #include "QuestDef.h"
 #include "Random.h"
 #include "SharedDefines.h"
+#include "SpellHistory.h"
+#include "SpellInfo.h"
 #include "Timer.h"
 #include "TravelMgr.h"
 #include "WaypointMovementGenerator.h"
 #include "G3D/Vector2.h"
 #include <cmath>
 #include <cstdlib>
+#include <list>
 
 void TellRpgStatusAction::WhisperStatusChange(Player* owner, std::string const& statusName)
 {
@@ -485,6 +490,33 @@ bool NewRpgWanderNpcAction::Execute(Event /*event*/)
     return true;
 }
 
+namespace
+{
+// The object a kill/object objective asks the player to use (RequiredNpcOrGo < 0), 0 for any other objective.
+uint32 QuestObjectEntry(Quest const* quest, int32 objectiveIdx)
+{
+    if (!quest || objectiveIdx < 0 || objectiveIdx >= QUEST_OBJECTIVES_COUNT)
+        return 0;
+
+    int32 const target = quest->RequiredNpcOrGo[objectiveIdx];
+    return target < 0 ? static_cast<uint32>(-target) : 0;
+}
+
+// The item's on-use spell, 0 when it has none.
+uint32 OnUseSpell(uint32 itemEntry)
+{
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemEntry);
+    if (!proto)
+        return 0;
+
+    for (uint8 i = 0; i < MAX_ITEM_PROTO_SPELLS; ++i)
+        if (proto->Spells[i].SpellId > 0 && proto->Spells[i].SpellTrigger == ITEM_SPELLTRIGGER_ON_USE)
+            return static_cast<uint32>(proto->Spells[i].SpellId);
+
+    return 0;
+}
+}  // namespace
+
 bool NewRpgDoQuestAction::Execute(Event /*event*/)
 {
     if (SearchQuestGiverAndAcceptOrReward())
@@ -580,12 +612,14 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
 
         // DarkChaos: that height is the top surface. When the targets near the point stand in a cave or a mine
         // below it (or on a platform above), the bot never fights them: it only attacks within 5 yd of its own
-        // height. Go to the nearest target spawn then.
+        // height. Go to the nearest target spawn then, and always for an object to use.
         if (!poiInfo[rndIdx].z)
         {
+            bool const useObject = QuestObjectEntry(sObjectMgr->GetQuestTemplate(questId), objectiveIdx) != 0;
             WorldPosition const* target = DCQuestSpawnIndex::FindObjectiveTargetNear(
-                questId, objectiveIdx, bot->GetMapId(), bot->GetPhaseMask(), dx, dy, objectiveSpawnRadius);
-            if (target && std::fabs(target->GetPositionZ() - dz) > objectiveHeightGap)
+                questId, objectiveIdx, bot->GetMapId(), bot->GetPhaseMask(), dx, dy,
+                useObject ? questObjectSpawnRadius : objectiveSpawnRadius);
+            if (target && (useObject || std::fabs(target->GetPositionZ() - dz) > objectiveHeightGap))
             {
                 dx = target->GetPositionX();
                 dy = target->GetPositionY();
@@ -597,28 +631,35 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         data.lastReachPOI = 0;
         data.pos = pos;
         data.objectiveIdx = objectiveIdx;
+        data.triggerId = poiInfo[rndIdx].triggerId;
     }
 
-    // DarkChaos: a client reports entering an area trigger; a bot has none, so its exploration objective is
-    // reported here, through the same handler. At most every few seconds: the trigger may also run a script.
-    bool const exploring = data.objectiveIdx == DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX;
-    if (exploring && bot->IsAlive() &&
-        (!data.exploreReportedAt || GetMSTimeDiffToNow(data.exploreReportedAt) >= exploreReportGap))
+    // DarkChaos: a client reports entering an area trigger; a bot has none, so the trigger of its objective is
+    // reported here, through the same handler, which also runs the trigger's SmartAI (the kill credits). At most
+    // every few seconds: the trigger may also run a script.
+    if (data.triggerId && bot->IsAlive() &&
+        (!data.triggerReportedAt || GetMSTimeDiffToNow(data.triggerReportedAt) >= triggerReportGap))
     {
-        for (uint32 triggerId : DCQuestSpawnIndex::GetExploreTriggers(questId))
+        for (DCQuestSpawnIndex::QuestTrigger const& questTrigger : DCQuestSpawnIndex::GetQuestTriggers(questId))
         {
-            AreaTrigger const* trigger = sObjectMgr->GetAreaTrigger(triggerId);
+            if (questTrigger.objectiveIdx != data.objectiveIdx)
+                continue;
+
+            AreaTrigger const* trigger = sObjectMgr->GetAreaTrigger(questTrigger.triggerId);
             if (!trigger || trigger->map != bot->GetMapId() || !bot->IsInAreaTriggerRadius(trigger))
                 continue;
 
-            data.exploreReportedAt = getMSTime();
+            data.triggerReportedAt = getMSTime();
             WorldPacket packet(CMSG_AREATRIGGER);
-            packet << triggerId;
+            packet << questTrigger.triggerId;
             packet.rpos(0);
             bot->GetSession()->HandleAreaTriggerOpcode(packet);
             return true;
         }
     }
+
+    if (UseQuestObject(data))
+        return true;
 
     if (bot->GetDistance(data.pos) > 10.0f && !data.lastReachPOI)
     {
@@ -674,9 +715,9 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         return true;
     }
 
-    // DarkChaos: at an exploration point, step onto the trigger's centre; some triggers are smaller than the
-    // 10 yd that counts as arrived.
-    if (exploring)
+    // DarkChaos: at an area trigger, step onto its centre; some triggers are smaller than the 10 yd that counts as
+    // arrived.
+    if (data.triggerId)
         return MoveTo(data.pos.GetMapId(), data.pos.GetPositionX(), data.pos.GetPositionY(), data.pos.GetPositionZ(),
                       false, false, false, true);
 
@@ -684,7 +725,239 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
     // random 20yd hops that look like pacing back and forth. A small
     // ~8yd wander reads as the bot looking around while grind/loot
     // strategies do their work.
-    return MoveRandomNear(8.0f);
+    if (data.poiWanderAt && GetMSTimeDiffToNow(data.poiWanderAt) < data.poiWanderPause)
+        return false;
+
+    if (!MoveRandomNear(8.0f))
+        return false;
+
+    data.poiWanderAt = getMSTime();
+    data.poiWanderPause = urand(poiWanderPauseMin, poiWanderPauseMax);
+    return true;
+}
+
+bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
+{
+    if (data.questObjectUsedAt && AwaitQuestObjectCredit(data))
+        return true;
+
+    int32 const objectiveIdx = data.objectiveIdx;
+    uint32 const entry = QuestObjectEntry(sObjectMgr->GetQuestTemplate(data.questId), objectiveIdx);
+    if (!entry || (data.questObjectNoCredit & (1u << objectiveIdx)) || !bot->IsAlive() || bot->IsInCombat() ||
+        bot->GetDistance(data.pos) > questObjectSearchRadius)
+        return false;
+
+    GameObject* object = data.questObject ? botAI->GetGameObject(data.questObject) : nullptr;
+    QuestObjectOpening opening = object ? GetQuestObjectOpening(object) : QuestObjectOpening();
+    if (!opening.opens)
+    {
+        data.questObject.Clear();
+        if (data.questObjectSearchedAt && GetMSTimeDiffToNow(data.questObjectSearchedAt) < questObjectSearchGap)
+            return false;
+
+        data.questObjectSearchedAt = getMSTime();
+        object = FindQuestObject(data, entry);
+        if (!object)
+            return false;
+
+        opening = GetQuestObjectOpening(object);
+        data.questObject = object->GetGUID();
+        data.questObjectSince = getMSTime();
+    }
+
+    // A locked object without a key takes the lock's opening spell, whose range can be shorter than a click's.
+    bool inReach = object->IsWithinDistInMap(bot, object->GetInteractionDistance());
+    SpellInfo const* lockSpell = nullptr;
+    if (inReach && !opening.keyItem && object->GetGOInfo()->GetLockId())
+    {
+        lockSpell = object->GetSpellForLock(bot);
+        inReach = !lockSpell || object->IsAtInteractDistance(bot, lockSpell);
+    }
+
+    if (!inReach)
+    {
+        if (GetMSTimeDiffToNow(data.questObjectSince) >= questObjectReachTime)
+        {
+            data.unreachableQuestObject = data.questObject;
+            data.questObject.Clear();
+            return false;
+        }
+
+        MoveWorldObjectTo(data.questObject, questObjectApproachDistance);
+        return true;
+    }
+
+    // The bot's own cast runs out first, and a key's or a lock's spell is cast standing.
+    if (bot->IsNonMeleeSpellCast(false))
+        return true;
+
+    if ((opening.keyItem || lockSpell) && bot->isMoving())
+    {
+        bot->StopMoving();
+        return true;
+    }
+
+    Item* key = opening.keyItem ? bot->GetItemByEntry(opening.keyItem) : nullptr;
+    if (opening.keyItem && !key)
+        return false;
+
+    // A use during the key's cooldown fails and gives no credit, which gives up the objective (the Blazing Torch:
+    // 10 s, its remains a few yards apart).
+    if (key && bot->GetSpellHistory()->HasCooldown(opening.keySpell, opening.keyItem))
+        return true;
+
+    QuestStatusMap const& statusMap = bot->getQuestStatusMap();
+    auto const status = statusMap.find(data.questId);
+    if (status == statusMap.end())
+        return false;
+
+    data.questObjectUsedAt = getMSTime();
+    data.questObjectUsedIdx = objectiveIdx;
+    data.questObjectCountBefore = status->second.CreatureOrGOCount[objectiveIdx];
+    ObjectGuid const guid = data.questObject;
+    data.questObject.Clear();
+
+    constexpr uint8 castCount = 1;
+    constexpr uint8 castFlags = 0;
+    if (!key)
+    {
+        // The server refuses a plain use of a locked object; the client casts the lock's opening spell on it.
+        if (!lockSpell)
+        {
+            WorldPacket packet(CMSG_GAMEOBJ_USE, 8);
+            packet << guid;
+            bot->GetSession()->HandleGameObjectUseOpcode(packet);
+            return true;
+        }
+
+        WorldPacket packet(CMSG_CAST_SPELL, 16);
+        packet << castCount << lockSpell->Id << castFlags << uint32(TARGET_FLAG_GAMEOBJECT) << guid.WriteAsPacked();
+        bot->GetSession()->HandleCastSpellOpcode(packet);
+        return true;
+    }
+
+    // As the client sends it: the key used on the object, which its spell targets (an open-lock effect).
+    constexpr uint32 glyphIndex = 0;
+    WorldPacket packet(CMSG_USE_ITEM, 32);
+    packet << key->GetBagSlot() << key->GetSlot() << castCount << opening.keySpell << key->GetGUID() << glyphIndex
+           << castFlags;
+    packet << uint32(TARGET_FLAG_GAMEOBJECT) << guid.WriteAsPacked();
+    bot->GetSession()->HandleUseItemOpcode(packet);
+    return true;
+}
+
+bool NewRpgDoQuestAction::AwaitQuestObjectCredit(NewRpgInfo::DoQuest& data)
+{
+    int32 const idx = data.questObjectUsedIdx;
+    QuestStatusMap const& statusMap = bot->getQuestStatusMap();
+    auto const status = statusMap.find(data.questId);
+    if (status != statusMap.end() && status->second.CreatureOrGOCount[idx] <= data.questObjectCountBefore)
+    {
+        // A fight broke off the cast: the object is tried again later.
+        if (bot->IsInCombat())
+        {
+            data.questObjectUsedAt = 0;
+            return false;
+        }
+
+        // A key's or a lock's spell gives the credit when its cast ends.
+        if (bot->IsNonMeleeSpellCast(false))
+            data.questObjectUsedAt = getMSTime();
+
+        if (GetMSTimeDiffToNow(data.questObjectUsedAt) < questObjectCreditWait)
+            return true;
+
+        // No credit: a script handles the object (gossip, event) and its siblings would do no better, so the
+        // objective is left to the POI timeout.
+        data.questObjectUsedAt = 0;
+        data.questObjectNoCredit |= static_cast<uint8>(1u << idx);
+        return false;
+    }
+
+    data.questObjectUsedAt = 0;
+    if (data.objectiveIdx != idx)
+        return false;
+
+    // Credited: choose the next point afresh, the objective may need more objects.
+    data.pos = WorldPosition();
+    data.lastReachPOI = 0;
+    return true;
+}
+
+GameObject* NewRpgDoQuestAction::FindQuestObject(NewRpgInfo::DoQuest const& data, uint32 entry)
+{
+    std::list<GameObject*> objects;
+    bot->GetGameObjectListWithEntryInGrid(objects, entry, questObjectSearchRadius);
+
+    GameObject* nearest = nullptr;
+    float nearestDist = questObjectSearchRadius;
+    for (GameObject* object : objects)
+    {
+        if (object->GetGUID() == data.unreachableQuestObject || !GetQuestObjectOpening(object).opens)
+            continue;
+
+        float const dist = bot->GetExactDist(object);
+        if (dist > nearestDist)
+            continue;
+
+        nearest = object;
+        nearestDist = dist;
+    }
+
+    return nearest;
+}
+
+NewRpgDoQuestAction::QuestObjectOpening NewRpgDoQuestAction::GetQuestObjectOpening(GameObject* object)
+{
+    QuestObjectOpening opening;
+
+    // Only a goober gives the objective's credit when used (GameObject::Use).
+    if (object->GetGoType() != GAMEOBJECT_TYPE_GOOBER || !object->isSpawned() ||
+        object->GetGoState() != GO_STATE_READY || !bot->InSamePhase(object) || object->IsHostileTo(bot))
+        return opening;
+
+    if (object->HasGameObjectFlag(GO_FLAG_IN_USE) || object->HasGameObjectFlag(GO_FLAG_LOCKED) ||
+        object->HasGameObjectFlag(GO_FLAG_NOT_SELECTABLE))
+        return opening;
+
+    // Quest objects are usable only by a player who still needs them.
+    if (object->HasGameObjectFlag(GO_FLAG_INTERACT_COND) && !object->ActivateToQuest(bot))
+        return opening;
+
+    uint32 const lockId = object->GetGOInfo()->GetLockId();
+    if (!lockId)
+    {
+        opening.opens = true;
+        return opening;
+    }
+
+    LockEntry const* lock = sLockStore.LookupEntry(lockId);
+    if (!lock)
+        return opening;
+
+    // A skill-less lock type opens with its plain opening spell. An item lock opens with its key: the key's spell
+    // used on the object, or a click while holding a key that has no spell.
+    for (uint8 i = 0; i < MAX_LOCK_CASE; ++i)
+    {
+        uint32 const index = lock->Index[i];
+        if (!index)
+            continue;
+
+        if (lock->Type[i] == LOCK_KEY_SKILL && SkillByLockType(LockType(index)) == SKILL_NONE)
+            opening.opens = true;
+        else if (lock->Type[i] == LOCK_KEY_ITEM && bot->HasItemCount(index))
+        {
+            opening.opens = true;
+            if (uint32 const spell = OnUseSpell(index))
+            {
+                opening.keyItem = index;
+                opening.keySpell = spell;
+                return opening;
+            }
+        }
+    }
+
+    return opening;
 }
 
 bool NewRpgDoQuestAction::DoCompletedQuest(NewRpgInfo::DoQuest& data)
@@ -721,6 +994,7 @@ bool NewRpgDoQuestAction::DoCompletedQuest(NewRpgInfo::DoQuest& data)
         data.lastReachPOI = 0;
         data.pos = pos;
         data.objectiveIdx = -1;
+        data.triggerId = 0;
     }
 
     if (data.pos == WorldPosition())

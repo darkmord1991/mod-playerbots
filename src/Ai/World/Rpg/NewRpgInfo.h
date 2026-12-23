@@ -57,10 +57,27 @@ struct NewRpgInfo
         int32 objectiveIdx{0};
         WorldPosition pos{};
         uint32 lastReachPOI{0};
+        // At the POI: when the bot last stepped around it, and how long it stands before the next step.
+        uint32 poiWanderAt{0};
+        uint32 poiWanderPause{0};
         // The quest is not in the log yet: pos is its quest giver, and the bot goes there to take it.
         bool pickUp{false};
-        // Last time the bot reported standing in one of the quest's exploration triggers.
-        uint32 exploreReportedAt{0};
+        // The area trigger whose centre pos is, for an objective the trigger gives; 0 for any other point.
+        uint32 triggerId{0};
+        // Last time the bot reported standing in one of the quest's area triggers.
+        uint32 triggerReportedAt{0};
+        // Object objectives (a click on a goober): the object the bot is walking to and since when, the last search
+        // for one, one it could not reach, and the objectives (one bit each) whose objects gave it no credit.
+        ObjectGuid questObject{};
+        uint32 questObjectSince{0};
+        uint32 questObjectSearchedAt{0};
+        ObjectGuid unreachableQuestObject{};
+        uint8 questObjectNoCredit{0};
+        // The last use, while its credit is awaited (a key item's spell credits when its cast ends): when, for which
+        // objective, and that objective's count before it.
+        uint32 questObjectUsedAt{0};
+        int32 questObjectUsedIdx{0};
+        uint16 questObjectCountBefore{0};
     };
     // RPG_TRAVEL_FLIGHT
     struct TravelFlight

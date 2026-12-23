@@ -7,6 +7,8 @@
 #ifndef PLAYERBOT_GATHERNODEMGR_H
 #define PLAYERBOT_GATHERNODEMGR_H
 
+#include <atomic>
+#include <shared_mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -28,7 +30,8 @@ struct GatherNodeSpawn
 };
 
 /// Index of gatherable gameobject spawns (herbs/veins) on continent maps,
-/// built once from sObjectMgr spawn data at world init. Immutable afterwards.
+/// built once from sObjectMgr spawn data at world init. Immutable afterwards,
+/// except the shared list of the nodes that float out of reach.
 class GatherNodeMgr
 {
 public:
@@ -64,10 +67,23 @@ public:
     GatherNodeSpawn const* GetNearestLiveNode(Player* bot, std::unordered_set<ObjectGuid::LowType> const& visited,
                                               float radius);
 
+    // True when the node floats more than FLOAT_LIMIT over the ground under it (a spawn height from other terrain):
+    // no bot reaches it. Measured once per node, from a bot within 10 yd of it; every bot then skips the node.
+    bool IsFloating(Player* bot, ObjectGuid::LowType spawnId, WorldPosition const& pos);
+
 private:
+    static constexpr float FLOAT_LIMIT = 5.0f;
+
     bool IsUsable(PlayerbotAI* botAI, Player* bot, GatherNodeSpawn const& node);
+    // A node IsFloating found out of reach. Lock-free while no node is.
+    bool IsKnownFloating(ObjectGuid::LowType spawnId) const;
 
     std::vector<GatherNodeSpawn> const* GetZoneNodes(uint32 mapId, uint32 zoneId) const;
+
+    // IsFloating's results (true: out of reach), from all map threads
+    mutable std::shared_mutex _floatingLock;
+    std::unordered_map<ObjectGuid::LowType, bool> _floatingChecked;
+    std::atomic<uint32> _floatingCount{0};
 
     // Bucketed per zone so the zone-scoped queries (HasUsableNodes,
     // GetNextNode) touch only the bot's zone instead of the whole continent.

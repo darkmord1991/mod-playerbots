@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "ConditionMgr.h"
 #include "DBCStores.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
@@ -21,6 +22,7 @@
 #include "PlayerbotAIConfig.h"
 #include "QueryResult.h"
 #include "QuestDef.h"
+#include "SmartScriptMgr.h"
 #include "StringFormat.h"
 
 namespace
@@ -56,26 +58,37 @@ std::vector<WorldPosition> InSight(SpawnList const& spawns, uint32 phaseMask)
 std::unordered_map<uint32, std::unordered_set<uint32>> ItemSources;
 std::unordered_map<uint32, std::unordered_map<uint32, std::vector<std::pair<bool, uint32>>>> ItemDroppers;
 
-// Rows of (item, creature entry) for the creatures spawned on the map.
+// The items some quest asks for, one column named Item.
+std::string QuestItemQuery()
+{
+    std::string items;
+    for (uint32 i = 1; i <= QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        items += Acore::StringFormat("{}SELECT RequiredItemId{} AS Item FROM quest_template WHERE RequiredItemId{} > 0",
+                                     items.empty() ? "" : " UNION ", i, i);
+    return items;
+}
+
+// Rows of (item, creature entry) for the quest items the creatures spawned on the map give. Filtered here and per
+// entry, not per spawn: unfiltered, the DC continents returned ~400k rows each (2.5 s per map at startup).
 std::string CreatureItemQuery(uint32 mapId)
 {
-    std::string sql;
-    auto const add = [&sql](std::string const& part) { sql += (sql.empty() ? "" : " UNION ") + part; };
+    std::string sql = Acore::StringFormat("WITH q AS ({}), c AS (SELECT DISTINCT id FROM creature WHERE map = {}) ",
+                                          QuestItemQuery(), mapId);
+    bool first = true;
 
     std::pair<char const*, char const*> const creatureLoot[] = {{"creature_loot_template", "lootid"},
                                                                 {"skinning_loot_template", "skinloot"},
                                                                 {"pickpocketing_loot_template", "pickpocketloot"}};
     for (auto const& [table, column] : creatureLoot)
     {
-        add(
-            Acore::StringFormat("SELECT l.Item, t.entry FROM creature c JOIN creature_template t ON t.entry = c.id "
-                                "JOIN {} l ON l.Entry = t.{} WHERE c.map = {} AND t.{} > 0 AND l.Reference = 0",
-                                table, column, mapId, column));
-        add(
-            Acore::StringFormat("SELECT r.Item, t.entry FROM creature c JOIN creature_template t ON t.entry = c.id "
-                                "JOIN {} l ON l.Entry = t.{} AND l.Reference > 0 "
-                                "JOIN reference_loot_template r ON r.Entry = l.Reference WHERE c.map = {} AND t.{} > 0",
-                                table, column, mapId, column));
+        sql += Acore::StringFormat(
+            "{}SELECT l.Item, t.entry FROM c JOIN creature_template t ON t.entry = c.id JOIN {} l ON l.Entry = t.{} "
+            "JOIN q ON q.Item = l.Item WHERE t.{} > 0 AND l.Reference = 0 "
+            "UNION SELECT r.Item, t.entry FROM c JOIN creature_template t ON t.entry = c.id "
+            "JOIN {} l ON l.Entry = t.{} AND l.Reference > 0 JOIN reference_loot_template r ON r.Entry = l.Reference "
+            "JOIN q ON q.Item = r.Item WHERE t.{} > 0",
+            first ? "" : " UNION ", table, column, column, table, column, column);
+        first = false;
     }
     return sql;
 }
@@ -100,11 +113,7 @@ std::string GameObjectItemQuery(uint32 mapId)
 // deep, for the items some quest asks for.
 std::string AllCreatureQuestItemQuery()
 {
-    std::string items;
-    for (uint32 i = 1; i <= QUEST_ITEM_OBJECTIVES_COUNT; ++i)
-        items += Acore::StringFormat("{}SELECT RequiredItemId{} AS Item FROM quest_template WHERE RequiredItemId{} > 0",
-                                     items.empty() ? "" : " UNION ", i, i);
-
+    std::string const items = QuestItemQuery();
     std::string sql;
     std::pair<char const*, char const*> const creatureLoot[] = {{"creature_loot_template", "lootid"},
                                                                 {"skinning_loot_template", "skinloot"},
@@ -178,9 +187,9 @@ struct Index
     void BuildMap(uint32 mapId);
 };
 
-std::vector<uint32> const NoTriggers{};
+std::vector<DCQuestSpawnIndex::QuestTrigger> const NoTriggers{};
 
-// Every map: where the targets of kill, object and item objectives stand, and the area triggers of exploration
+// Every map: where the targets of kill, object and item objectives stand, and the area triggers that give
 // objectives.
 struct ObjectiveSpawns
 {
@@ -188,8 +197,151 @@ struct ObjectiveSpawns
     SpawnPositions gameObjects;  // likewise
     std::unordered_map<uint32, std::vector<uint32>> creditedBy;                    // kill credit -> creatures
     std::unordered_map<uint32, std::vector<std::pair<bool, uint32>>> itemSources;  // item -> (is object, entry)
-    std::unordered_map<uint32, std::vector<uint32>> exploreTriggers;               // quest -> area triggers
+    std::unordered_map<uint32, std::vector<DCQuestSpawnIndex::QuestTrigger>> questTriggers;  // quest -> triggers
 };
+
+// A SmartAI condition a bot in the open world may never meet.
+bool IsClosedCondition(ConditionTypes type)
+{
+    return type == CONDITION_INSTANCE_INFO || type == CONDITION_MAPID || type == CONDITION_PHASEMASK;
+}
+
+// The SmartAI event, or an event linking to it, runs only for an invoker holding an aura (CONDITION_AURA on target 0,
+// the invoker). Such buffs come from quest items bots do not use (Triangulation Point One/Two).
+bool NeedsInvokerAura(SmartAIEventList const& events, SmartScriptHolder const& e)
+{
+    uint32 eventId = e.event_id;
+    for (size_t step = 0; step <= events.size(); ++step)
+    {
+        for (Condition const* condition :
+             sConditionMgr->GetConditionsForSmartEvent(e.entryOrGuid, eventId, SMART_SCRIPT_TYPE_AREATRIGGER))
+            if (condition->ConditionType == CONDITION_AURA && !condition->ConditionTarget &&
+                !condition->NegativeCondition)
+                return true;
+
+        // link 0 means no link, so nothing links to event 0
+        if (!eventId)
+            return false;
+
+        auto const linksHere = [eventId](SmartScriptHolder const& other) { return other.link == eventId; };
+        auto const parent = std::find_if(events.begin(), events.end(), linksHere);
+        if (parent == events.end())
+            return false;
+
+        eventId = parent->event_id;
+    }
+
+    return false;
+}
+
+// An area trigger that gives a quest objective, as found before the filters.
+struct FoundTrigger
+{
+    uint32 questId;
+    DCQuestSpawnIndex::QuestTrigger trigger;
+    bool needsAura;  // the crediting SmartAI event needs an aura on the invoker
+};
+
+// The area triggers that give quest objectives: areatrigger_involvedrelation, and the SmartAI of the triggers bound
+// to SmartTrigger (only those run it). The SmartAI part and the filters are ported from SquidBots, Zyth45's GPL fork
+// of mod-playerbots for Ascension CoA (src/Ai/Coa/CoaQuestTriggers.cpp).
+void LoadQuestTriggers(ObjectiveSpawns& out)
+{
+    std::vector<FoundTrigger> found;
+    if (QueryResult result = WorldDatabase.Query("SELECT id, quest FROM areatrigger_involvedrelation"))
+    {
+        do
+            found.push_back({(*result)[1].Get<uint32>(),
+                             {(*result)[0].Get<uint32>(), DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX},
+                             false});
+        while (result->NextRow());
+    }
+    size_t const involved = found.size();
+
+    std::unordered_set<uint32> closed;
+    // creature -> (trigger giving its kill credit, the credit needs an aura on the invoker)
+    std::unordered_map<uint32, std::vector<std::pair<uint32, bool>>> creditTriggers;
+    uint32 const smartTrigger = sObjectMgr->GetScriptId("SmartTrigger");
+    for (auto const& [triggerId, scriptId] : sObjectMgr->GetAllAreaTriggerScriptData())
+    {
+        if (!smartTrigger || scriptId != smartTrigger)
+            continue;
+
+        SmartAIEventList const events =
+            sSmartScriptMgr->GetScript(static_cast<int32>(triggerId), SMART_SCRIPT_TYPE_AREATRIGGER);
+        for (SmartScriptHolder const& e : events)
+        {
+            for (Condition const* condition :
+                 sConditionMgr->GetConditionsForSmartEvent(e.entryOrGuid, e.event_id, SMART_SCRIPT_TYPE_AREATRIGGER))
+                if (IsClosedCondition(condition->ConditionType))
+                    closed.insert(triggerId);
+
+            if (e.GetActionType() == SMART_ACTION_CALL_AREAEXPLOREDOREVENTHAPPENS && e.action.quest.quest)
+                found.push_back({e.action.quest.quest,
+                                 {triggerId, DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX},
+                                 NeedsInvokerAura(events, e)});
+            else if (e.GetActionType() == SMART_ACTION_CALL_KILLEDMONSTER && e.action.killedMonster.creature)
+                creditTriggers[e.action.killedMonster.creature].emplace_back(triggerId, NeedsInvokerAura(events, e));
+        }
+    }
+
+    // A kill credit counts for every quest that asks for the creature.
+    if (!creditTriggers.empty())
+    {
+        for (auto const& [questId, quest] : sObjectMgr->GetQuestTemplates())
+        {
+            for (uint32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+            {
+                int32 const target = quest->RequiredNpcOrGo[i];
+                auto const triggers =
+                    target > 0 ? creditTriggers.find(static_cast<uint32>(target)) : creditTriggers.end();
+                if (triggers != creditTriggers.end())
+                    for (auto const& [triggerId, needsAura] : triggers->second)
+                        found.push_back({questId, {triggerId, static_cast<int32>(i)}, needsAura});
+            }
+        }
+    }
+
+    // A teleporter would take the bot to another map; an instance map or a script condition on instance data, a map
+    // or a phase is not the open world the bots quest in.
+    uint32 teleporters = 0;
+    uint32 instanced = 0;
+    uint32 conditioned = 0;
+    uint32 auraGated = 0;
+    uint32 noShape = 0;
+    for (FoundTrigger const& entry : found)
+    {
+        // Not a structured binding: the lambda below captures it, which Apple clang before 16 rejects.
+        DCQuestSpawnIndex::QuestTrigger const& trigger = entry.trigger;
+        AreaTrigger const* at = sObjectMgr->GetAreaTrigger(trigger.triggerId);
+        MapEntry const* map = at ? sMapStore.LookupEntry(at->map) : nullptr;
+        if (!map)
+            ++noShape;
+        else if (sObjectMgr->GetAreaTriggerTeleport(trigger.triggerId))
+            ++teleporters;
+        else if (map->Instanceable())
+            ++instanced;
+        else if (closed.count(trigger.triggerId))
+            ++conditioned;
+        else if (entry.needsAura)
+            ++auraGated;
+        else
+        {
+            std::vector<DCQuestSpawnIndex::QuestTrigger>& triggers = out.questTriggers[entry.questId];
+            auto const same = [&trigger](DCQuestSpawnIndex::QuestTrigger const& other)
+            { return other.triggerId == trigger.triggerId && other.objectiveIdx == trigger.objectiveIdx; };
+            if (std::none_of(triggers.begin(), triggers.end(), same))
+                triggers.push_back(trigger);
+        }
+    }
+
+    LOG_INFO("playerbots",
+             "Quest area triggers: {} quests from {} (quest, trigger) pairs, {} of them from SmartAI; left out: {} "
+             "teleporters, {} on instance maps, {} behind an instance data, map or phase condition, {} needing an aura "
+             "on the invoker, {} with no shape",
+             out.questTriggers.size(), found.size(), found.size() - involved, teleporters, instanced, conditioned,
+             auraGated, noShape);
+}
 
 // The nearest of `spawns` on the map, in sight of `phaseMask`, within the distance `nearestDistSq` (squared, 2D)
 // of (x, y).
@@ -423,7 +575,7 @@ std::unordered_map<uint32, SpawnList> BuildEnderSpawns()
     return enders;
 }
 
-// The item sources and exploration triggers come from the world database, so only Init() (world thread, startup)
+// The item sources and quest area triggers come from the world database, so only Init() (world thread, startup)
 // reads them; a build on first use from a map thread leaves them out.
 ObjectiveSpawns BuildObjectiveSpawns(bool withDatabase)
 {
@@ -475,12 +627,7 @@ ObjectiveSpawns BuildObjectiveSpawns(bool withDatabase)
             } while (result->NextRow());
         }
 
-        if (QueryResult result = WorldDatabase.Query("SELECT id, quest FROM areatrigger_involvedrelation"))
-        {
-            do
-                out.exploreTriggers[(*result)[1].Get<uint32>()].push_back((*result)[0].Get<uint32>());
-            while (result->NextRow());
-        }
+        LoadQuestTriggers(out);
     }
 
     size_t spawns = 0;
@@ -508,8 +655,8 @@ ObjectiveSpawns BuildObjectiveSpawns(bool withDatabase)
 
     LOG_INFO("playerbots",
              "Quest objective spawns: {} creature and {} object entries, {} spawns, {} quest items "
-             "with sources, {} quests with exploration triggers",
-             out.creatures.size(), out.gameObjects.size(), spawns, out.itemSources.size(), out.exploreTriggers.size());
+             "with sources, {} quests with area trigger objectives",
+             out.creatures.size(), out.gameObjects.size(), spawns, out.itemSources.size(), out.questTriggers.size());
     return out;
 }
 
@@ -662,11 +809,11 @@ WorldPosition const* DCQuestSpawnIndex::FindObjectiveTargetNear(uint32 questId, 
     return nearest;
 }
 
-std::vector<uint32> const& DCQuestSpawnIndex::GetExploreTriggers(uint32 questId)
+std::vector<DCQuestSpawnIndex::QuestTrigger> const& DCQuestSpawnIndex::GetQuestTriggers(uint32 questId)
 {
     ObjectiveSpawns const& spawns = GetObjectiveSpawns();
-    auto const itr = spawns.exploreTriggers.find(questId);
-    return itr != spawns.exploreTriggers.end() ? itr->second : NoTriggers;
+    auto const itr = spawns.questTriggers.find(questId);
+    return itr != spawns.questTriggers.end() ? itr->second : NoTriggers;
 }
 
 bool DCQuestSpawnIndex::IsPlayable(uint32 questId, uint32 mapId)

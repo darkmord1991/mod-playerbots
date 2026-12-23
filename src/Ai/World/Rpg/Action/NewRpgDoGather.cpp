@@ -158,7 +158,18 @@ bool NewRpgDoGatherAction::Execute(Event /*event*/)
     // 10yd keeps the bot inside lootDistance (default 15) so the loot
     // pipeline's "loot available" trigger can fire on the node.
     if (bot->GetExactDist(data.nodePos) > 10.0f)
+    {
+        // Under a node that floats over the ground no bot gets within 10 yd, and MoveFarTo only gets it stuck there.
+        // The bot gives the node up, and every other bot skips it (GatherNodeMgr::IsFloating).
+        if (bot->GetExactDist2d(data.nodePos) <= 10.0f &&
+            sGatherNodeMgr.IsFloating(bot, data.nodeSpawnId, data.nodePos))
+        {
+            AbandonNode(data, /*markVisited*/ true);
+            return true;
+        }
+
         return MoveFarTo(data.nodePos);
+    }
 
     if (!data.lastReach)
         data.lastReach = getMSTime();

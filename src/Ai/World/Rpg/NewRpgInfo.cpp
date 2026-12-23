@@ -160,6 +160,7 @@ char const* NewRpgInfo::StatusName(NewRpgStatus status)
         case RPG_DO_QUEST:      return "do-quest";
         case RPG_TRAVEL_FLIGHT: return "travel-flight";
         case RPG_OUTDOOR_PVP:   return "outdoor-pvp";
+        case RPG_DO_GATHER:     return "do-gather";
         default:                return "?";
     }
 }

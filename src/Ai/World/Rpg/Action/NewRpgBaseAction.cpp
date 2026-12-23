@@ -749,7 +749,7 @@ bool NewRpgBaseAction::AddQuestPoi(uint32 questId, QuestPOI const& qPoi, std::ve
         return false;
 
     uint32 const zoneId = bot->GetMap()->GetZoneId(bot->GetPhaseMask(), dx, dy, dz);
-    (zoneId == bot->GetZoneId() ? poiInfo : otherZone).push_back({{dx, dy}, qPoi.ObjectiveIndex, spawnZ});
+    (IsInBotZone(zoneId) ? poiInfo : otherZone).push_back({{dx, dy}, qPoi.ObjectiveIndex, spawnZ});
     return true;
 }
 
@@ -820,19 +820,16 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
             incompleteObjectiveIdx.push_back(QUEST_OBJECTIVES_COUNT + i);
     }
 
-    // DarkChaos: an exploration objective is an area trigger. Upstream never went there, so bots took such quests
-    // (The Fargodeep Mine 179 times in one run) and finished none. The trigger itself is the point, at its height.
-    if (quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) && !q_status.Explored)
-    {
-        for (uint32 triggerId : DCQuestSpawnIndex::GetExploreTriggers(questId))
-        {
-            AreaTrigger const* trigger = sObjectMgr->GetAreaTrigger(triggerId);
-            if (!trigger || trigger->map != bot->GetMapId() || bot->GetDistance2d(trigger->x, trigger->y) >= 1500.0f)
-                continue;
-
-            poiInfo.push_back({{trigger->x, trigger->y}, DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX, trigger->z});
-        }
-    }
+    // DarkChaos: an exploration objective is an area trigger, and so is a kill objective that a trigger's SmartAI
+    // credits. Upstream never went there, so bots took such quests (The Fargodeep Mine 179 times in one run) and
+    // finished none. The trigger itself is the point, at its height; the POIs of such a kill objective only show
+    // the area around it (as in SquidBots, Zyth45's CoA fork: CoaWorldQuestTravel.cpp).
+    uint32 const triggerObjectives = AddQuestTriggerPois(quest, q_status, poiInfo);
+    auto const givenByTrigger = [triggerObjectives](int32 idx)
+    { return idx < QUEST_OBJECTIVES_COUNT && (triggerObjectives & (1u << idx)); };
+    incompleteObjectiveIdx.erase(
+        std::remove_if(incompleteObjectiveIdx.begin(), incompleteObjectiveIdx.end(), givenByTrigger),
+        incompleteObjectiveIdx.end());
 
     // Get POIs to go
     for (QuestPOI const& qPoi : *poiVector)
@@ -1468,9 +1465,12 @@ bool NewRpgBaseAction::GetDCQuestSpawnPos(Quest const* quest, std::vector<POIInf
     if (status->second.Status != QUEST_STATUS_INCOMPLETE)
         return false;
 
+    // Area triggers too, for a quest with no POI. A kill objective a trigger gives is done there, not at its spawns.
+    uint32 const triggerObjectives = AddQuestTriggerPois(quest, status->second, poiInfo);
     for (uint32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
     {
-        if (!quest->RequiredNpcOrGo[i] || status->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i])
+        if (!quest->RequiredNpcOrGo[i] || status->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i] ||
+            (triggerObjectives & (1u << i)))
             continue;
 
         addNearest(DCQuestSpawnIndex::GetObjectivePositions(questId, mapId, i, phaseMask), 5, static_cast<int32>(i));
@@ -1498,6 +1498,43 @@ bool NewRpgBaseAction::IsPoiOnBotMap(uint32 poiMapId) const
 
     auto const itr = sPlayerbotAIConfig.DCQuestPoiMapAlias.find(bot->GetMapId());
     return itr != sPlayerbotAIConfig.DCQuestPoiMapAlias.end() && itr->second == poiMapId;
+}
+
+uint32 NewRpgBaseAction::AddQuestTriggerPois(Quest const* quest, QuestStatusData const& status,
+                                             std::vector<POIInfo>& poiInfo)
+{
+    uint32 givenByTrigger = 0;
+    for (DCQuestSpawnIndex::QuestTrigger const& questTrigger : DCQuestSpawnIndex::GetQuestTriggers(quest->GetQuestId()))
+    {
+        int32 const idx = questTrigger.objectiveIdx;
+        bool const open = idx == DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX
+                              ? quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) && !status.Explored
+                              : status.CreatureOrGOCount[idx] < quest->RequiredNpcOrGoCount[idx];
+        if (!open)
+            continue;
+
+        AreaTrigger const* trigger = sObjectMgr->GetAreaTrigger(questTrigger.triggerId);
+        if (!trigger || trigger->map != bot->GetMapId() || bot->GetDistance2d(trigger->x, trigger->y) >= 1500.0f)
+            continue;
+
+        poiInfo.push_back({{trigger->x, trigger->y}, idx, trigger->z, questTrigger.triggerId});
+        if (idx != DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX)
+            givenByTrigger |= 1u << idx;
+    }
+
+    return givenByTrigger;
+}
+
+bool NewRpgBaseAction::IsInBotZone(uint32 zoneId) const
+{
+    if (zoneId == bot->GetZoneId())
+        return true;
+
+    // The terrain's own area, which leaves out the area of a cave model the bot stands in.
+    GridTerrainData const* terrain = bot->GetMap()->GetGridTerrainData(bot->GetPositionX(), bot->GetPositionY());
+    AreaTableEntry const* area =
+        terrain ? sAreaTableStore.LookupEntry(terrain->getArea(bot->GetPositionX(), bot->GetPositionY())) : nullptr;
+    return area && zoneId == (area->zone ? area->zone : area->ID);
 }
 
 bool NewRpgBaseAction::CanPickUpCraterQuest(Quest const* quest)

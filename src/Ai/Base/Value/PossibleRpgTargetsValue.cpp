@@ -174,8 +174,10 @@ bool PossibleNewRpgTargetsValue::AcceptUnit(Unit* unit)
     // Never an NPC that walks by itself (waypoints, random moves): its spot changes, and the path to it can end
     // anywhere (a bot wandered for an hour to a citizen whose path ended under an inn's floor). About 8% of the
     // spawns with an NPC flag here. Ported from SquidBots (Zyth45/mod-playerbots fa574eab).
+    // DarkChaos: except a quest giver. NewRpgHelpers::FindQuestGiver looks for givers and enders in this list only,
+    // so a walking ender (315 quests have no other) took no quest in: 486 completions, 0 rewards on 2026-12-07/08.
     if (Creature const* creature = unit->ToCreature())
-        if (creature->GetDefaultMovementType() != IDLE_MOTION_TYPE)
+        if (creature->GetDefaultMovementType() != IDLE_MOTION_TYPE && !unit->HasNpcFlag(UNIT_NPC_FLAG_QUESTGIVER))
             return false;
 
     for (uint32 npcFlag : allowedNpcFlags)

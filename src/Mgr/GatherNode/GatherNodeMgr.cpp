@@ -89,9 +89,10 @@ void GatherNodeMgr::Load()
 
     for (auto const& [spawnId, goData] : sObjectMgr->GetAllGOData())
     {
-        // Instances are excluded: the state targets outdoor zone roaming.
+        // Instances are excluded: the state targets outdoor zone roaming. Custom world maps count as outdoor
+        // (DarkChaos 750, 751 and 861 hold the nodes above Grand Master).
         MapEntry const* mapEntry = sMapStore.LookupEntry(goData.mapid);
-        if (!mapEntry || !mapEntry->IsContinent())
+        if (!mapEntry || mapEntry->Instanceable())
             continue;
 
         GameObjectTemplate const* goInfo = sObjectMgr->GetGameObjectTemplate(goData.id);
@@ -110,6 +111,10 @@ void GatherNodeMgr::Load()
         node.skillId = skillId;
         node.reqSkillValue = reqSkillValue;
         auto zoneItr = dbZoneIds.find(spawnId);
+        // Resolving a zone from the terrain creates the map; only do that for the continents, which load anyway.
+        if (zoneItr == dbZoneIds.end() && !mapEntry->IsContinent())
+            continue;
+
         uint32 zoneId = zoneItr != dbZoneIds.end()
                             ? zoneItr->second
                             : sMapMgr->GetZoneId(PHASEMASK_NORMAL, goData.mapid, goData.posX, goData.posY, goData.posZ);
@@ -149,10 +154,59 @@ bool GatherNodeMgr::HasUsableNodes(Player* bot)
         return false;
 
     for (GatherNodeSpawn const& node : *nodes)
-        if (IsUsable(botAI, bot, node))
+        if (IsUsable(botAI, bot, node) && !IsKnownFloating(node.spawnId))
             return true;
 
     return false;
+}
+
+bool GatherNodeMgr::IsKnownFloating(ObjectGuid::LowType spawnId) const
+{
+    if (!_floatingCount.load(std::memory_order_relaxed))
+        return false;
+
+    std::shared_lock<std::shared_mutex> lock(_floatingLock);
+    auto const itr = _floatingChecked.find(spawnId);
+    return itr != _floatingChecked.end() && itr->second;
+}
+
+bool GatherNodeMgr::IsFloating(Player* bot, ObjectGuid::LowType spawnId, WorldPosition const& pos)
+{
+    {
+        std::shared_lock<std::shared_mutex> lock(_floatingLock);
+        auto const itr = _floatingChecked.find(spawnId);
+        if (itr != _floatingChecked.end())
+            return itr->second;
+    }
+
+    // The bot is within 10 yd, thus the grid of the node is loaded. The floor under the node: terrain or collision.
+    Map* map = bot->GetMap();
+    if (!map->IsGridLoaded(pos.GetPositionX(), pos.GetPositionY()))
+        return false;
+
+    float const ground =
+        map->GetHeight(bot->GetPhaseMask(), pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ() + 2.0f);
+    // No floor within the search (a node under the terrain): not this check's case
+    if (ground <= INVALID_HEIGHT)
+        return false;
+
+    bool const floating = pos.GetPositionZ() - ground > FLOAT_LIMIT;
+    {
+        std::unique_lock<std::shared_mutex> lock(_floatingLock);
+        if (!_floatingChecked.emplace(spawnId, floating).second || !floating)
+            return floating;
+        _floatingCount.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Once per node and restart: the list for a database fix of the spawn height
+    GameObjectData const* data = sObjectMgr->GetGameObjectData(spawnId);
+    GameObjectTemplate const* goInfo = data ? sObjectMgr->GetGameObjectTemplate(data->id) : nullptr;
+    LOG_INFO("playerbots",
+             "[GatherNode] spawn {} entry {} ({}) map {} at ({:.3f},{:.3f},{:.3f}) floats {:.1f} yd over the ground "
+             "at {:.3f}: bots skip it",
+             spawnId, data ? data->id : 0, goInfo ? goInfo->name : "?", pos.GetMapId(), pos.GetPositionX(),
+             pos.GetPositionY(), pos.GetPositionZ(), pos.GetPositionZ() - ground, ground);
+    return true;
 }
 
 GatherNodeSpawn const* GatherNodeMgr::GetNextNode(Player* bot, std::unordered_set<ObjectGuid::LowType> const& visited)
@@ -171,7 +225,7 @@ GatherNodeSpawn const* GatherNodeMgr::GetNextNode(Player* bot, std::unordered_se
     std::vector<std::pair<float, GatherNodeSpawn const*>> candidates;
     for (GatherNodeSpawn const& node : *nodes)
     {
-        if (visited.contains(node.spawnId) || !IsUsable(botAI, bot, node))
+        if (visited.contains(node.spawnId) || !IsUsable(botAI, bot, node) || IsKnownFloating(node.spawnId))
             continue;
 
         // Don't route to spawn points we can already see to be empty.
@@ -239,7 +293,7 @@ GatherNodeSpawn const* GatherNodeMgr::GetNearestLiveNode(Player* bot,
             if (distSq > nearestDistSq)
                 continue;
 
-            if (visited.contains(node.spawnId) || !IsUsable(botAI, bot, node))
+            if (visited.contains(node.spawnId) || !IsUsable(botAI, bot, node) || IsKnownFloating(node.spawnId))
                 continue;
 
             if (!map->IsGridLoaded(node.pos.GetPositionX(), node.pos.GetPositionY()))

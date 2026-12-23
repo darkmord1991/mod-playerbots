@@ -25,6 +25,8 @@ struct POIInfo
     int32 objectiveIdx;
     // Known height, for a position taken from a spawn. Without it the caller looks the ground up.
     std::optional<float> z{};
+    // The area trigger whose centre this is, for an objective the trigger gives; 0 for any other point.
+    uint32 triggerId{0};
 };
 
 /// A base (composition) class for all new rpg actions
@@ -82,6 +84,12 @@ protected:
     bool GetDCQuestSpawnPos(Quest const* quest, std::vector<POIInfo>& poiInfo, bool toComplete);
     // A POI stored for the stock map counts on its DarkChaos copy (Playerbots.DCLevelAreas.QuestPoiMapAlias).
     bool IsPoiOnBotMap(uint32 poiMapId) const;
+    // The centres of the area triggers on the bot's map, within POI range, that give the quest's open objectives
+    // (DCQuestSpawnIndex::GetQuestTriggers). Returns the kill objectives given that way, one bit each.
+    uint32 AddQuestTriggerPois(Quest const* quest, QuestStatusData const& status, std::vector<POIInfo>& poiInfo);
+    // The bot's zone, or the zone of the land around it: a cave with a map of its own (AreaTable 6001-6046) is a
+    // zone without a parent, while the quest points above it, on the surface, lie in the surrounding zone.
+    bool IsInBotZone(uint32 zoneId) const;
 
     // Destinations found by CheckRpgStatusAvailable, reused by RandomChangeStatus for the status it picks
     // so the search does not run twice in one status change.
