@@ -13,6 +13,7 @@
 #include "Creature.h"
 #include "DCSpawnEntries.h"
 #include "DatabaseEnv.h"
+#include "ItemTemplate.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "QueryResult.h"
@@ -118,12 +119,38 @@ Outcome FollowEvent(SmartAIEventList const& events, SmartScriptHolder const& fir
     return outcome;
 }
 
+using SpellsByCredit = std::unordered_map<uint32, std::unordered_set<uint32>>;
+
+// The on-use spells of the items the quest gives or asks for.
+std::unordered_set<uint32> QuestItemSpells(Quest const* quest)
+{
+    std::unordered_set<uint32> spells;
+    auto const add = [&spells](uint32 itemId)
+    {
+        ItemTemplate const* proto = itemId ? sObjectMgr->GetItemTemplate(itemId) : nullptr;
+        if (!proto)
+            return;
+
+        for (_Spell const& spell : proto->Spells)
+            if (spell.SpellId > 0 && spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE)
+                spells.insert(static_cast<uint32>(spell.SpellId));
+    };
+
+    add(quest->GetSrcItemId());
+    for (uint32 itemId : quest->RequiredItemId)
+        add(itemId);
+    for (uint32 itemId : quest->ItemDrop)
+        add(itemId);
+
+    return spells;
+}
+
 void AddTalk(std::vector<Talk>& talks, Talk const& talk)
 {
     auto const same = [&talk](Talk const& other)
     {
         return other.creature == talk.creature && other.way == talk.way && other.menuId == talk.menuId &&
-               other.optionId == talk.optionId;
+               other.optionId == talk.optionId && other.spellId == talk.spellId;
     };
     if (std::none_of(talks.begin(), talks.end(), same))
         talks.push_back(talk);
@@ -139,21 +166,33 @@ void DCQuestTalk::Init()
     // Only the credits and events some quest asks for are kept.
     std::unordered_set<uint32> wanted;
     std::unordered_set<uint32> eventQuests;
+    SpellsByCredit creditSpells;  // the item spells of the quests that ask for the kill credit
+    SpellsByCredit eventSpells;   // the item spells of the quest
     for (auto const& [questId, quest] : sObjectMgr->GetQuestTemplates())
     {
+        std::unordered_set<uint32> const spells = QuestItemSpells(quest);
         if (quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT))
+        {
             eventQuests.insert(questId);
+            eventSpells[questId] = spells;
+        }
 
         for (uint32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
-            if (quest->RequiredNpcOrGo[i] > 0)
-                wanted.insert(static_cast<uint32>(quest->RequiredNpcOrGo[i]));
+        {
+            if (quest->RequiredNpcOrGo[i] <= 0)
+                continue;
+
+            uint32 const credit = static_cast<uint32>(quest->RequiredNpcOrGo[i]);
+            wanted.insert(credit);
+            creditSpells[credit].insert(spells.begin(), spells.end());
+        }
     }
 
     uint32 leaving = 0;
-    // 62 gossip select, 64 gossip hello, 73 spell click
+    // 8 spell hit, 62 gossip select, 64 gossip hello, 73 spell click
     if (QueryResult result = WorldDatabase.Query("SELECT DISTINCT entryorguid FROM smart_scripts "
                                                  "WHERE source_type = 0 AND entryorguid > 0 "
-                                                 "AND event_type IN (62, 64, 73)"))
+                                                 "AND event_type IN (8, 62, 64, 73)"))
     {
         do
         {
@@ -166,10 +205,16 @@ void DCQuestTalk::Init()
                 sSmartScriptMgr->GetScript(static_cast<int32>(entry), SMART_SCRIPT_TYPE_CREATURE);
             for (SmartScriptHolder const& e : events)
             {
-                Talk talk{entry, Way::Hello, 0, 0, 0, -1};
+                Talk talk{entry, Way::Hello, 0, 0, 0, 0, -1};
                 switch (e.GetEventType())
                 {
                     case SMART_EVENT_GOSSIP_HELLO:
+                        break;
+                    case SMART_EVENT_SPELLHIT:
+                        if (!e.event.spellHit.spell)
+                            continue;
+                        talk.way = Way::Item;
+                        talk.spellId = e.event.spellHit.spell;
                         break;
                     case SMART_EVENT_GOSSIP_SELECT:
                         talk.way = Way::Option;
@@ -190,6 +235,11 @@ void DCQuestTalk::Init()
                 for (Credit const& credit : outcome.credits)
                 {
                     if (!(credit.isQuest ? eventQuests : wanted).count(credit.id))
+                        continue;
+
+                    // Any other spell is a player's own or another creature's.
+                    if (talk.way == Way::Item &&
+                        !(credit.isQuest ? eventSpells : creditSpells)[credit.id].count(talk.spellId))
                         continue;
 
                     if (outcome.leaves)
@@ -214,7 +264,7 @@ void DCQuestTalk::Init()
     {
         CreatureTemplate const* proto = sObjectMgr->GetCreatureTemplate(credit);
         if (proto && proto->ScriptID && (proto->npcflag & UNIT_NPC_FLAG_GOSSIP) && !Talks.count(credit))
-            AddTalk(Talks[credit], {credit, Way::Script, 0, 0, 0, -1});
+            AddTalk(Talks[credit], {credit, Way::Script, 0, 0, 0, 0, -1});
     }
 
     if (!Spawns.empty())
@@ -228,8 +278,9 @@ void DCQuestTalk::Init()
             }
 
     LOG_INFO("playerbots",
-             "Quest talks: {} kill credits come from talking to a creature or clicking it, {} from SmartAI and {} from "
-             "scripted gossip, and the events of {} quests; {} left out because they put the player on a flight",
+             "Quest talks: {} kill credits come from talking to a creature, clicking it or using an item on it, {} "
+             "from SmartAI and {} from scripted gossip, and the events of {} quests; {} left out because they put the "
+             "player on a flight",
              Talks.size(), smart, Talks.size() - smart, QuestTalks.size(), leaving);
 }
 

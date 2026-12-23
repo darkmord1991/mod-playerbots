@@ -127,14 +127,18 @@ protected:
     GameObject* FindQuestObject(NewRpgInfo::DoQuest const& data, uint32 entry);
     QuestObjectOpening GetQuestObjectOpening(GameObject* object);
 
-    // DarkChaos: an objective whose credit a creature gives by gossip or spell click (NewRpgDoTalk.cpp).
-    // The ways to do the objective (or, for EXPLORE_OBJECTIVE_IDX, the quest's event) by talking; empty when none.
-    static std::vector<DCQuestTalk::Talk> const& GetObjectiveTalks(Quest const* quest, int32 objectiveIdx);
+    // DarkChaos: an objective whose credit a creature gives by gossip, spell click or the quest's item used on it
+    // (NewRpgDoTalk.cpp).
+    // The ways this bot can do the objective (or, for EXPLORE_OBJECTIVE_IDX, the quest's event); empty when none.
+    std::vector<DCQuestTalk::Talk> GetObjectiveTalks(Quest const* quest, int32 objectiveIdx);
     bool TalkForQuest(NewRpgInfo::DoQuest& data);
     void TalkTo(Creature* talker, DCQuestTalk::Talk const& talk);
-    bool HasQuestTalkCredit(NewRpgInfo::DoQuest const& data);
+    // The item of the quest in the bot's bags with this on-use spell.
+    Item* FindQuestItem(Quest const* quest, uint32 spellId);
+    void UseQuestItemOn(Creature* target, Quest const* quest, uint32 spellId);
+    bool HasQuestTalkCredit(uint32 questId, int32 objectiveIdx, uint16 countBefore);
     bool AwaitQuestTalkCredit(NewRpgInfo::DoQuest& data);
-    bool IsQuestTalker(Creature* creature);
+    bool IsQuestTalker(Creature* creature, std::vector<DCQuestTalk::Talk> const& talks);
     Creature* FindQuestTalker(NewRpgInfo::DoQuest& data, std::vector<DCQuestTalk::Talk> const& talks);
 
     const uint32 poiStayTime = 5 * MINUTE * IN_MILLISECONDS;

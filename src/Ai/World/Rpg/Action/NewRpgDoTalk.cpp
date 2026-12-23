@@ -5,7 +5,7 @@
  */
 
 // DarkChaos: the talk step of NewRpgDoQuestAction. A quest objective whose kill credit, or a quest whose event, comes
-// from a gossip or a spell click is done by talking to the creature, see DCQuestTalk.
+// from a gossip, a spell click or the quest's item used on a creature is done at that creature, see DCQuestTalk.
 
 #include <algorithm>
 #include <list>
@@ -15,6 +15,7 @@
 #include "DCQuestSpawnIndex.h"
 #include "DCQuestTalk.h"
 #include "GossipDef.h"
+#include "Item.h"
 #include "NewRpgAction.h"
 #include "NewRpgInfo.h"
 #include "ObjectMgr.h"
@@ -22,6 +23,10 @@
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
 #include "QuestDef.h"
+#include "Spell.h"
+#include "SpellHistory.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "Timer.h"
 #include "WorldPacket.h"
 
@@ -46,20 +51,57 @@ bool LeadsToMenu(uint32 menuId, uint32 target, uint32 depth)
 
 // An option a bot may choose: no code to type in and nothing to pay.
 bool IsFreeOption(GossipMenuItem const& item) { return !item.IsCoded && !item.BoxMoney; }
+
+// True when an item of the quest is to be used on creature `entry`.
+bool TakesItem(std::vector<DCQuestTalk::Talk> const& talks, uint32 entry)
+{
+    return std::any_of(talks.begin(), talks.end(), [entry](DCQuestTalk::Talk const& talk)
+                       { return talk.way == DCQuestTalk::Way::Item && talk.creature == entry; });
+}
 }  // namespace
 
-std::vector<DCQuestTalk::Talk> const& NewRpgDoQuestAction::GetObjectiveTalks(Quest const* quest, int32 objectiveIdx)
+std::vector<DCQuestTalk::Talk> NewRpgDoQuestAction::GetObjectiveTalks(Quest const* quest, int32 objectiveIdx)
 {
-    // Nothing is entry 0's kill credit: the empty list.
+    std::vector<DCQuestTalk::Talk> talks;
     if (!quest)
-        return DCQuestTalk::GetTalks(0);
+        return talks;
 
     if (objectiveIdx == DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX)
-        return DCQuestTalk::GetQuestTalks(quest->GetQuestId());
+        talks = DCQuestTalk::GetQuestTalks(quest->GetQuestId());
+    else if (objectiveIdx >= 0 && objectiveIdx < QUEST_OBJECTIVES_COUNT && quest->RequiredNpcOrGo[objectiveIdx] > 0)
+        talks = DCQuestTalk::GetTalks(static_cast<uint32>(quest->RequiredNpcOrGo[objectiveIdx]));
 
-    bool const counted = objectiveIdx >= 0 && objectiveIdx < QUEST_OBJECTIVES_COUNT;
-    int32 const target = counted ? quest->RequiredNpcOrGo[objectiveIdx] : 0;
-    return DCQuestTalk::GetTalks(target > 0 ? static_cast<uint32>(target) : 0);
+    // The spell may be another quest's item, or the bot has used its item up.
+    std::erase_if(talks, [&](DCQuestTalk::Talk const& talk)
+                  { return talk.way == DCQuestTalk::Way::Item && !FindQuestItem(quest, talk.spellId); });
+    return talks;
+}
+
+Item* NewRpgDoQuestAction::FindQuestItem(Quest const* quest, uint32 spellId)
+{
+    auto const carried = [&](uint32 itemId) -> Item*
+    {
+        ItemTemplate const* proto = itemId ? sObjectMgr->GetItemTemplate(itemId) : nullptr;
+        if (!proto)
+            return nullptr;
+
+        for (_Spell const& spell : proto->Spells)
+            if (spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE && spell.SpellId == static_cast<int32>(spellId))
+                return bot->GetItemByEntry(itemId);
+
+        return nullptr;
+    };
+
+    if (Item* item = carried(quest->GetSrcItemId()))
+        return item;
+    for (uint32 itemId : quest->RequiredItemId)
+        if (Item* item = carried(itemId))
+            return item;
+    for (uint32 itemId : quest->ItemDrop)
+        if (Item* item = carried(itemId))
+            return item;
+
+    return nullptr;
 }
 
 bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
@@ -68,14 +110,14 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
         return true;
 
     int32 const objectiveIdx = data.objectiveIdx;
-    std::vector<DCQuestTalk::Talk> const& talks =
-        GetObjectiveTalks(sObjectMgr->GetQuestTemplate(data.questId), objectiveIdx);
+    Quest const* quest = sObjectMgr->GetQuestTemplate(data.questId);
+    std::vector<DCQuestTalk::Talk> const talks = GetObjectiveTalks(quest, objectiveIdx);
     if (talks.empty() || (data.questTalkNoCredit & (1u << objectiveIdx)) || !bot->IsAlive() || bot->IsInCombat() ||
         bot->GetDistance(data.pos) > questObjectSearchRadius)
         return false;
 
     Creature* talker = data.questTalker ? botAI->GetCreature(data.questTalker) : nullptr;
-    if (!talker || !IsQuestTalker(talker))
+    if (!talker || !IsQuestTalker(talker, talks))
     {
         data.questTalker.Clear();
         if (data.questTalkSearchedAt && GetMSTimeDiffToNow(data.questTalkSearchedAt) < questObjectSearchGap)
@@ -120,31 +162,67 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
     if (status == statusMap.end())
         return false;
 
+    // An item is used standing and on foot, and not before its cooldown is over: the bot goes on with its other work
+    // until then.
+    if (TakesItem(talks, talker->GetEntry()) && (bot->isMoving() || bot->IsMounted()))
+    {
+        if (bot->isMoving())
+            bot->StopMoving();
+        if (bot->IsMounted())
+            bot->RemoveAurasByType(SPELL_AURA_MOUNTED);
+        return true;
+    }
+
     if (bot->isMoving())
         bot->StopMoving();
 
-    data.questTalkedAt = getMSTime();
-    data.questTalkIdx = objectiveIdx;
-    bool const counted = objectiveIdx < QUEST_OBJECTIVES_COUNT;
-    data.questTalkCountBefore = counted ? status->second.CreatureOrGOCount[objectiveIdx] : 0;
-    data.questTalkWait = questObjectCreditWait;
-    ObjectGuid const guid = data.questTalker;
-    data.questTalker.Clear();
-    data.questTalkedTo.push_back(guid);
-
     for (DCQuestTalk::Talk const& talk : talks)
     {
-        // An earlier way may have sent the creature away or given the credit.
-        talker = botAI->GetCreature(guid);
-        if (!talker || !IsQuestTalker(talker) || HasQuestTalkCredit(data))
-            break;
+        if (talk.way != DCQuestTalk::Way::Item || talk.creature != talker->GetEntry())
+            continue;
 
+        Item* item = FindQuestItem(quest, talk.spellId);
+        if (item && bot->GetSpellHistory()->HasCooldown(talk.spellId, item->GetEntry()))
+            return false;
+    }
+
+    std::vector<DCQuestTalk::Talk> ways;
+    uint32 wait = questObjectCreditWait;
+    for (DCQuestTalk::Talk const& talk : talks)
+    {
         if (talk.creature != talker->GetEntry() ||
             (talk.onlyOnMap >= 0 && static_cast<uint32>(talk.onlyOnMap) != bot->GetMapId()))
             continue;
 
-        data.questTalkWait = std::max(data.questTalkWait, talk.creditDelay + questObjectCreditWait);
-        TalkTo(talker, talk);
+        ways.push_back(talk);
+        wait = std::max(wait, talk.creditDelay + questObjectCreditWait);
+    }
+
+    bool const counted = objectiveIdx < QUEST_OBJECTIVES_COUNT;
+    uint32 const questId = data.questId;
+    uint16 const countBefore = counted ? status->second.CreatureOrGOCount[objectiveIdx] : 0;
+    ObjectGuid const guid = data.questTalker;
+    data.questTalkedAt = getMSTime();
+    data.questTalkIdx = objectiveIdx;
+    data.questTalkCountBefore = countBefore;
+    data.questTalkWait = wait;
+    data.questTalker.Clear();
+    data.questTalkedTo.push_back(guid);
+
+    // From here on `data` and `status` are not touched: what the talk sets off (a teleport, the quest's end) may give
+    // the bot another task, whose state then lies where `data` was.
+    for (DCQuestTalk::Talk const& talk : ways)
+    {
+        // An earlier way may have sent the creature away or given the credit.
+        talker = botAI->GetCreature(guid);
+        if (!talker || !IsQuestTalker(talker, talks) || HasQuestTalkCredit(questId, objectiveIdx, countBefore) ||
+            bot->IsNonMeleeSpellCast(false))
+            break;
+
+        if (talk.way == DCQuestTalk::Way::Item)
+            UseQuestItemOn(talker, quest, talk.spellId);
+        else
+            TalkTo(talker, talk);
     }
 
     return true;
@@ -226,22 +304,50 @@ void NewRpgDoQuestAction::TalkTo(Creature* talker, DCQuestTalk::Talk const& talk
     }
 }
 
-bool NewRpgDoQuestAction::HasQuestTalkCredit(NewRpgInfo::DoQuest const& data)
+void NewRpgDoQuestAction::UseQuestItemOn(Creature* target, Quest const* quest, uint32 spellId)
+{
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
+    Item* item = FindQuestItem(quest, spellId);
+    if (!spellInfo || !item)
+        return;
+
+    bot->SetFacingToObject(target);
+
+    // As the client sends it: a spell that asks for a creature or a place gets this one, any other finds its own.
+    constexpr uint8 castCount = 1;
+    constexpr uint8 castFlags = 0;
+    constexpr uint32 glyphIndex = 0;
+    WorldPacket packet(CMSG_USE_ITEM, 64);
+    packet << item->GetBagSlot() << item->GetSlot() << castCount << spellId << item->GetGUID() << glyphIndex
+           << castFlags;
+    if (spellInfo->GetExplicitTargetMask() & TARGET_FLAG_UNIT_MASK)
+        packet << uint32(TARGET_FLAG_UNIT) << target->GetGUID().WriteAsPacked();
+    else if (spellInfo->GetExplicitTargetMask() & TARGET_FLAG_DEST_LOCATION)
+        packet << uint32(TARGET_FLAG_DEST_LOCATION) << uint8(0) << target->GetPositionX() << target->GetPositionY()
+               << target->GetPositionZ();
+    else
+        packet << uint32(TARGET_FLAG_NONE);
+
+    // The use can consume and delete the item: it is not read after this.
+    bot->GetSession()->HandleUseItemOpcode(packet);
+}
+
+bool NewRpgDoQuestAction::HasQuestTalkCredit(uint32 questId, int32 objectiveIdx, uint16 countBefore)
 {
     QuestStatusMap const& statusMap = bot->getQuestStatusMap();
-    auto const status = statusMap.find(data.questId);
+    auto const status = statusMap.find(questId);
     if (status == statusMap.end())
         return true;
 
-    if (data.questTalkIdx >= QUEST_OBJECTIVES_COUNT)
+    if (objectiveIdx >= QUEST_OBJECTIVES_COUNT)
         return status->second.Explored;
 
-    return status->second.CreatureOrGOCount[data.questTalkIdx] > data.questTalkCountBefore;
+    return status->second.CreatureOrGOCount[objectiveIdx] > countBefore;
 }
 
 bool NewRpgDoQuestAction::AwaitQuestTalkCredit(NewRpgInfo::DoQuest& data)
 {
-    if (!HasQuestTalkCredit(data))
+    if (!HasQuestTalkCredit(data.questId, data.questTalkIdx, data.questTalkCountBefore))
     {
         // The talk can start a fight; the creature is tried again when nobody else is left.
         if (bot->IsInCombat())
@@ -249,6 +355,10 @@ bool NewRpgDoQuestAction::AwaitQuestTalkCredit(NewRpgInfo::DoQuest& data)
             data.questTalkedAt = 0;
             return false;
         }
+
+        // An item's spell gives the credit when its cast ends.
+        if (bot->IsNonMeleeSpellCast(false))
+            data.questTalkedAt = getMSTime();
 
         if (GetMSTimeDiffToNow(data.questTalkedAt) < data.questTalkWait)
             return true;
@@ -273,12 +383,19 @@ bool NewRpgDoQuestAction::AwaitQuestTalkCredit(NewRpgInfo::DoQuest& data)
     return true;
 }
 
-bool NewRpgDoQuestAction::IsQuestTalker(Creature* creature)
+bool NewRpgDoQuestAction::IsQuestTalker(Creature* creature, std::vector<DCQuestTalk::Talk> const& talks)
 {
+    if (!creature->IsAlive() || !creature->IsInWorld() || !bot->CanSeeOrDetect(creature) ||
+        creature->GetCharmerGUID() || creature->IsInCombat())
+        return false;
+
+    // An item works on markers nobody can select too. One that would fight back is left to the grind strategy.
+    if (TakesItem(talks, creature->GetEntry()))
+        return creature->GetReactionTo(bot) > REP_HOSTILE || !bot->IsValidAttackTarget(creature) ||
+               creature->GetCreatureType() == CREATURE_TYPE_NOT_SPECIFIED;
+
     // The checks of Player::GetNPCIfCanInteractWith a walk to the creature does not change.
-    return creature->IsAlive() && creature->IsInWorld() && bot->CanSeeOrDetect(creature) &&
-           !creature->GetCharmerGUID() && !creature->IsInCombat() &&
-           creature->GetReactionTo(bot) > REP_UNFRIENDLY && !creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
+    return creature->GetReactionTo(bot) > REP_UNFRIENDLY && !creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
 }
 
 Creature* NewRpgDoQuestAction::FindQuestTalker(NewRpgInfo::DoQuest& data,
@@ -306,7 +423,7 @@ Creature* NewRpgDoQuestAction::FindQuestTalker(NewRpgInfo::DoQuest& data,
             bool const known = std::find(data.questTalkedTo.begin(), data.questTalkedTo.end(),
                                          creature->GetGUID()) != data.questTalkedTo.end();
             float const dist = bot->GetExactDist(creature);
-            if (known != talkedTo || dist > bestDist || !IsQuestTalker(creature))
+            if (known != talkedTo || dist > bestDist || !IsQuestTalker(creature, talks))
                 continue;
 
             best = creature;
