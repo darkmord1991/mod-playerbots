@@ -8,7 +8,7 @@
 #include "Playerbots.h"
 
 ChatCommandTrigger::ChatCommandTrigger(PlayerbotAI* botAI, std::string const command)
-    : Trigger(botAI, command), owner(nullptr)
+    : Trigger(botAI, command)
 {
     externalEventTrigger = true;
 }
@@ -16,7 +16,7 @@ ChatCommandTrigger::ChatCommandTrigger(PlayerbotAI* botAI, std::string const com
 void ChatCommandTrigger::ExternalEvent(std::string const paramName, Player* eventPlayer)
 {
     param = paramName;
-    owner = eventPlayer;
+    ownerGuid = eventPlayer ? eventPlayer->GetGUID() : ObjectGuid::Empty;
     externalEventPending = true;
 }
 
@@ -25,7 +25,7 @@ Event ChatCommandTrigger::Check()
     if (!externalEventPending)
         return Event();
 
-    return Event(getName(), param, owner);
+    return Event(getName(), param, ownerGuid);
 }
 
 void ChatCommandTrigger::Reset() { externalEventPending = false; }

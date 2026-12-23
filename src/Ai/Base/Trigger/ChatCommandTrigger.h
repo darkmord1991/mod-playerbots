@@ -7,6 +7,7 @@
 #ifndef PLAYERBOTS_CHATCOMMANDTRIGGER_H
 #define PLAYERBOTS_CHATCOMMANDTRIGGER_H
 
+#include "ObjectGuid.h"
 #include "Trigger.h"
 
 class Event;
@@ -25,7 +26,7 @@ public:
 
 private:
     std::string param;
-    Player* owner;
+    ObjectGuid ownerGuid;
 };
 
 #endif
