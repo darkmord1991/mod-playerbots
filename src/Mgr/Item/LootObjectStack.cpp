@@ -83,7 +83,10 @@ void LootObject::Refresh(Player* bot, ObjectGuid lootGUID)
         {
             skillId = creature->GetCreatureTemplate()->GetRequiredLootSkill();
             uint32 targetLevel = creature->GetLevel();
-            reqSkillValue = targetLevel < 10 ? 1 : targetLevel < 20 ? (targetLevel - 10) * 10 : targetLevel * 5;
+            // From level 20 the core's rule (Spell::CheckCast), which DarkChaos slows down above level 80.
+            reqSkillValue = targetLevel < 10   ? 1
+                            : targetLevel < 20 ? (targetLevel - 10) * 10
+                                               : uint32(CreatureTemplate::GetLootSkillForLevel(int32(targetLevel)));
             if (botAI->HasSkill((SkillType)skillId) && bot->GetSkillValue(skillId) >= reqSkillValue)
                 guid = lootGUID;
         }

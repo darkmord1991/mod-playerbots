@@ -724,6 +724,20 @@ Playerbots.BotTaxiGapJitterMs = 100
 # Default: 30
 Playerbots.ClassMatchingProfessionChance = 30
 
+# DarkChaos: randombot profession skill follows the profession ranks a player of the bot's level can
+# train (Grand Master 450, then 525 / 600 / 675 / 750 at levels 100 / 120 / 140 / 160) instead of
+# level x 5, which reaches 800 at level 160. Below level 90 nothing changes. Turn it off on a realm
+# without the DarkChaos ranks above Grand Master.
+# Default: 1 (Enabled)
+Playerbots.ProfessionRankCaps = 1
+
+# DarkChaos: randombots take a third primary profession once the realm's third slot opens for their
+# level (DC.ThirdProfession.Enable / DC.ThirdProfession.UnlockLevel in worldserver.conf, level 80 by
+# default). The third is a partner of one of the bot's two, e.g. Jewelcrafting for a Mining blacksmith.
+# Off: bots keep two, and a bot that holds three drops one at its next refresh.
+# Default: 1 (Enabled)
+Playerbots.ThirdProfession = 1
+
 # Automatically adds the 'master fishing' strategy to bots that have the fishing skill when the bots master fishes.
 # Default: 1 (Enabled)
 Playerbots.EnableFishingWithMaster = 1

@@ -189,6 +189,9 @@ public:
     // Professions
     bool EnableFishingWithMaster;
     uint32 ClassMatchingProfessionChance;
+    bool ProfessionRankCaps;
+    bool ThirdProfession;
+    uint32 ThirdProfessionLevel;  // 0: no third profession on this realm
     float FishingDistanceFromMaster, FishingDistance, EndFishingWithMaster;
 
     // chat

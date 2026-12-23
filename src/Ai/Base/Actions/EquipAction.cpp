@@ -115,6 +115,22 @@ void EquipAction::EquipItem(Item* item)
         return;
     }
 
+    // DarkChaos: a reagent bag goes in the reagent bag slot, never in a bag slot. SwapItem moves the old one's contents
+    // into it: they are the same kind of goods, and the new bag is the bigger one (ItemUsageValue)
+    if (itemProto->IsReagentBag())
+    {
+        uint16 const src = (bagIndex << 8) | slot;
+        uint16 const dst = (INVENTORY_SLOT_BAG_0 << 8) | REAGENT_BAG_SLOT;
+        bot->SwapItem(src, dst);
+        if (bot->GetItemByPos(INVENTORY_SLOT_BAG_0, REAGENT_BAG_SLOT) != item)
+            return;
+
+        std::ostringstream out;
+        out << "Equipping " << chat->FormatItem(itemProto) << " in the reagent bag slot";
+        botAI->TellMaster(out);
+        return;
+    }
+
     // Handle bags first
     bool equippedBag = false;
     if (itemProto->Class == ITEM_CLASS_CONTAINER)

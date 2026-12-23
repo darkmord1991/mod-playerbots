@@ -7,6 +7,7 @@
 #include "EquipGlyphsAction.h"
 #include "AiObjectContext.h"
 #include "DBCStores.h"
+#include "DCProfessionsBots.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "Playerbots.h"
@@ -89,6 +90,13 @@ bool EquipGlyphsAction::CollectGlyphs(std::vector<uint32> const& itemIds,
 
         out.push_back(info);
     }
+
+    // DarkChaos: a greater glyph and the glyph it improves never go in together.
+    for (size_t i = 0; i < out.size(); ++i)
+        for (size_t j = i + 1; j < out.size(); ++j)
+            if (DCProfessionsBots::GlyphsLinked(out[i]->prop->Id, out[j]->prop->Id))
+                return false;
+
     return out.size() <= 6 && !out.empty();
 }
 
@@ -117,9 +125,18 @@ bool EquipGlyphsAction::Execute(Event event)
     {
         bool placed = false;
 
+        // DarkChaos: a glyph whose greater or base glyph sits in a slot this command leaves alone goes into that
+        // slot and replaces it, so the two are never inscribed together.
+        uint8 partnerSlot = MAX_GLYPH_SLOT_INDEX;
+        for (uint8 i = 0; i < MAX_GLYPH_SLOT_INDEX && partnerSlot == MAX_GLYPH_SLOT_INDEX; ++i)
+            if (!used[i] && DCProfessionsBots::GlyphsLinked(g->prop->Id, bot->GetGlyph(i)))
+                partnerSlot = i;
+
         for (uint8 i = 0; i < MAX_GLYPH_SLOT_INDEX; ++i)
         {
             if (used[i]) continue;
+            if (partnerSlot != MAX_GLYPH_SLOT_INDEX && i != partnerSlot)
+                continue;
 
             uint32 slotId   = bot->GetGlyphSlot(i);
             auto const* gs  = sGlyphSlotStore.LookupEntry(slotId);

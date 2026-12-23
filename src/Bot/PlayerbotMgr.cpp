@@ -561,6 +561,13 @@ void PlayerbotHolder::OnBotLogin(Player* const bot)
 
     PlayerbotsMgr::instance().AddPlayerbotData(bot, true);
     playerBots[bot->GetGUID()] = bot;
+    s_randomBotListOutdated.store(true, std::memory_order_relaxed);
+
+    // DarkChaos: a bot keeps its trade goods, reagents and uncut gems in the reagent bag slot, as a native client
+    // does (Player::CanUseReagentBag reads this session flag). Nothing about that slot reaches other players. A random
+    // bot without a reagent bag gets one now, not at its next randomize
+    bot->GetSession()->SetReagentBag(true);
+    PlayerbotFactory::InitReagentBag(bot, false);
 
     OnBotLoginInternal(bot);
 

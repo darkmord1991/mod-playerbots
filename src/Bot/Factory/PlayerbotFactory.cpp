@@ -16,6 +16,7 @@
 #include "BotStartLocation.h"
 #include "DBCStores.h"
 #include "DBCStructure.h"
+#include "DCProfessionsBots.h"
 #include "DCSpawnEntries.h"
 #include "GuildMgr.h"
 #include "InventoryAction.h"
@@ -50,6 +51,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -190,6 +192,22 @@ bool HasCreatureSpawnRow(uint32 entry)
 
     return spawnedEntries.find(entry) != spawnedEntries.end();
 }
+
+// DarkChaos ranks above Grand Master (tools/professions/spec/ranks.json in the core repo): the highest
+// profession skill a player of this level can have trained.
+constexpr uint32 GRAND_MASTER_SKILL_CAP = 450;
+// {first level, skill cap}
+constexpr std::array<std::pair<uint32, uint32>, 7> PROFESSION_RANK_CAPS{
+    {{220, 975}, {200, 900}, {180, 825}, {160, 750}, {140, 675}, {120, 600}, {100, 525}}};
+
+uint32 GetProfessionRankCap(uint32 level)
+{
+    for (auto const& [minLevel, cap] : PROFESSION_RANK_CAPS)
+        if (level >= minLevel)
+            return cap;
+
+    return GRAND_MASTER_SKILL_CAP;
+}
 }
 
 bool PlayerbotFactory::IsPrimaryTradeSkill(uint16 skillId)
@@ -283,10 +301,13 @@ bool PlayerbotFactory::IsTrainerSpellAllowedForBot(Player* bot, Trainer::Trainer
 
     uint16 const firstSkill = sRandomPlayerbotMgr.GetValue(bot, "firstSkill");
     uint16 const secondSkill = sRandomPlayerbotMgr.GetValue(bot, "secondSkill");
+    uint16 const thirdSkill = sRandomPlayerbotMgr.GetValue(bot, "thirdSkill");
 
-    if ((IsPrimaryTradeSkill(firstSkill) && skillId == firstSkill) ||
-        (IsPrimaryTradeSkill(secondSkill) && skillId == secondSkill))
-        return true;
+    for (uint16 storedSkill : {firstSkill, secondSkill, thirdSkill})
+    {
+        if (IsPrimaryTradeSkill(storedSkill) && skillId == storedSkill)
+            return true;
+    }
 
     if (IsPrimaryTradeSkill(firstSkill) || IsPrimaryTradeSkill(secondSkill))
         return false;
@@ -298,9 +319,7 @@ bool PlayerbotFactory::IsTrainerSpellAllowedForBot(Player* bot, Trainer::Trainer
             ++knownPrimarySkills;
     }
 
-    uint32 const maxPrimaryTradeSkills =
-        std::min<uint32>(2, sWorld->getIntConfig(CONFIG_MAX_PRIMARY_TRADE_SKILL));
-    return knownPrimarySkills <= maxPrimaryTradeSkills && bot->HasSkill(skillId);
+    return knownPrimarySkills <= GetMaxPrimaryTradeSkills(bot) && bot->HasSkill(skillId);
 }
 
 bool PlayerbotFactory::IsGatheringTradeSkill(uint16 skillId)
@@ -553,6 +572,121 @@ uint16 PlayerbotFactory::ChooseComplementaryProfession(
     }
 
     return candidates.back().first;
+}
+
+uint16 PlayerbotFactory::ChooseThirdProfession(std::vector<WeightedProfessionPair> const& professionPairs,
+                                               std::vector<uint16> const& knownSkills)
+{
+    auto isKnown = [&knownSkills](uint16 skillId)
+    { return std::find(knownSkills.begin(), knownSkills.end(), skillId) != knownSkills.end(); };
+
+    std::vector<std::pair<uint16, uint32>> candidates;
+    auto addCandidate = [&candidates](uint16 skillId, uint32 weight)
+    {
+        for (std::pair<uint16, uint32>& candidate : candidates)
+        {
+            if (candidate.first == skillId)
+            {
+                candidate.second += weight;
+                return;
+            }
+        }
+
+        candidates.push_back({skillId, weight});
+    };
+
+    // A partner of one of the two, from the bot's own table, else from the random table, else any skill there.
+    std::vector<WeightedProfessionPair> const randomPairs = GetRandomProfessionPairs();
+    for (std::vector<WeightedProfessionPair> const* pairs : {&professionPairs, &randomPairs})
+    {
+        for (WeightedProfessionPair const& pair : *pairs)
+        {
+            bool const firstKnown = isKnown(pair.firstSkill);
+            if (firstKnown != isKnown(pair.secondSkill))
+                addCandidate(firstKnown ? pair.secondSkill : pair.firstSkill, pair.weight);
+        }
+
+        if (!candidates.empty())
+            break;
+    }
+
+    if (candidates.empty())
+    {
+        for (WeightedProfessionPair const& pair : randomPairs)
+        {
+            if (!isKnown(pair.firstSkill))
+                addCandidate(pair.firstSkill, pair.weight);
+            if (!isKnown(pair.secondSkill))
+                addCandidate(pair.secondSkill, pair.weight);
+        }
+    }
+
+    uint32 totalWeight = 0;
+    for (std::pair<uint16, uint32> const& candidate : candidates)
+        totalWeight += candidate.second;
+
+    if (!totalWeight)
+        return 0;
+
+    uint32 roll = urand(1, totalWeight);
+    for (std::pair<uint16, uint32> const& candidate : candidates)
+    {
+        if (roll <= candidate.second)
+            return candidate.first;
+
+        roll -= candidate.second;
+    }
+
+    return candidates.back().first;
+}
+
+uint32 PlayerbotFactory::GetMaxPrimaryTradeSkills(Player* bot)
+{
+    uint32 maxSkills = std::min<uint32>(2, sWorld->getIntConfig(CONFIG_MAX_PRIMARY_TRADE_SKILL));
+
+    // DarkChaos third primary slot, at the level it opens for players (dc_third_profession.cpp).
+    uint32 const thirdSlotLevel = sPlayerbotAIConfig.ThirdProfessionLevel;
+    if (sPlayerbotAIConfig.ThirdProfession && thirdSlotLevel && bot->GetLevel() >= thirdSlotLevel)
+        ++maxSkills;
+
+    return maxSkills;
+}
+
+// The trainer reports a rank as known once the skill maximum covers it (isSkillRankKnown), and the factory sets the
+// maximum directly, so without this a bot never holds the rank spell of a rank it reached that way.
+bool PlayerbotFactory::LearnRankCoveredBySkill(Player* bot, Trainer::Spell const* trainerSpell)
+{
+    if (bot->GetLevel() < trainerSpell->ReqLevel)
+        return false;
+
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(trainerSpell->SpellId);
+    if (!spellInfo)
+        return false;
+
+    bool learned = false;
+    for (SpellEffectInfo const& effect : spellInfo->GetEffects())
+    {
+        if (!effect.IsEffect(SPELL_EFFECT_LEARN_SPELL) || !effect.TriggerSpell)
+            continue;
+
+        SpellLearnSkillNode const* rank = sSpellMgr->GetSpellLearnSkill(effect.TriggerSpell);
+        if (!rank || !rank->maxvalue || !IsProfessionSkill(rank->skill) || !bot->HasSkill(rank->skill) ||
+            bot->GetPureMaxSkillValue(rank->skill) < rank->maxvalue)
+            continue;
+
+        bool knowsRank = false;
+        for (uint32 spellId = effect.TriggerSpell; spellId && !knowsRank;
+             spellId = sSpellMgr->GetNextSpellInChain(spellId))
+            knowsRank = bot->HasSpell(spellId);
+
+        if (knowsRank)
+            continue;
+
+        bot->learnSpell(effect.TriggerSpell, false);
+        learned = true;
+    }
+
+    return learned;
 }
 
 uint32 PlayerbotFactory::GetStoredOrRandomValue(Player* bot,
@@ -1116,7 +1250,8 @@ void PlayerbotFactory::Refresh()
     // }
     InitAttunementQuests();
     ClearInventory();
-    RefreshStaleEquipment();  // DarkChaos: before InitAmmo, which follows the ranged weapon
+    RestoreQuestSourceItems();  // DarkChaos: while the bags are emptiest
+    RefreshStaleEquipment();    // DarkChaos: before InitAmmo, which follows the ranged weapon
     InitAmmo();
     InitFood();
     InitReagents();
@@ -1751,8 +1886,8 @@ void PlayerbotFactory::ClearEverything()
     bot->resetTalents(true);
     ClearSkills();
     ClearSpells();
+    ResetQuests();  // DarkChaos: first, as ClearInventory keeps the items of the quests in the log
     ClearInventory();
-    ResetQuests();
     // bot->SaveToDB(false, false);
 }
 
@@ -2127,14 +2262,43 @@ void PlayerbotFactory::InitTalentsByParsedSpecLink(Player* bot, std::vector<std:
     bot->SendTalentsInfoData(false);
 }
 
+namespace
+{
+// The items the quests in the log need: the start item, the source items and the items to collect.
+std::unordered_set<uint32> QuestLogItems(Player* bot)
+{
+    std::unordered_set<uint32> items;
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        Quest const* quest = sObjectMgr->GetQuestTemplate(bot->GetQuestSlotQuestId(slot));
+        if (!quest)
+            continue;
+
+        items.insert(quest->GetSrcItemId());
+        for (uint32 const item : quest->ItemDrop)
+            items.insert(item);
+        for (uint32 const item : quest->RequiredItemId)
+            items.insert(item);
+    }
+
+    items.erase(0);
+    return items;
+}
+}  // namespace
+
 class DestroyItemsVisitor : public IterateItemsVisitor
 {
 public:
-    DestroyItemsVisitor(Player* bot) : IterateItemsVisitor(), bot(bot) {}
+    DestroyItemsVisitor(Player* bot) : IterateItemsVisitor(), bot(bot), _questItems(QuestLogItems(bot)) {}
 
     bool Visit(Item* item) override
     {
         uint32 id = item->GetTemplate()->ItemId;
+        // DarkChaos: the quests stay in the log, so their items stay too: a lost key or source item cannot be had
+        // again without the quest giver, and lost collected items undo the quest's progress.
+        if (_questItems.count(id))
+            return true;
+
         if (CanKeep(id))
         {
             keep.insert(id);
@@ -2159,6 +2323,7 @@ private:
 
     Player* bot;
     std::set<uint32> keep;
+    std::unordered_set<uint32> const _questItems;
 };
 
 bool PlayerbotFactory::CanEquipArmor(ItemTemplate const* proto)
@@ -3092,8 +3257,42 @@ inline Item* StoreNewItemInInventorySlot(Player* player, uint32 newItemId, uint3
 //     }
 // }
 
+// DarkChaos: a random bot's reagent bag slot gets a Woven Reagent Satchel (24 slots, the biggest reagent bag a vendor
+// sells), and the bot keeps its trade goods, reagents and uncut gems there; bigger ones it loots replace it
+// (EquipAction::EquipItem). An old bag goes under InitBags' rule: only when destroyOld asks for it, it is empty and it
+// is smaller. Player-controlled bots get none: on the old client their owner would not see the slot.
+void PlayerbotFactory::InitReagentBag(Player* bot, bool destroyOld)
+{
+    if (!bot || !sRandomPlayerbotMgr.IsRandomBot(bot))
+        return;
+
+    uint32 const reagentBagId = 900301;  // Woven Reagent Satchel
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(reagentBagId);
+    if (!proto || !proto->IsReagentBag())
+        return;
+
+    Item* old = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, REAGENT_BAG_SLOT);
+    if (old)
+    {
+        Bag* oldBag = old->ToBag();
+        if (!destroyOld || !oldBag || !oldBag->IsEmpty() || oldBag->GetBagSize() >= proto->ContainerSlots)
+            return;
+    }
+
+    uint16 dest;
+    if (bot->CanEquipNewItem(REAGENT_BAG_SLOT, dest, reagentBagId, old != nullptr) != EQUIP_ERR_OK)
+        return;
+
+    if (old)
+        bot->DestroyItem(INVENTORY_SLOT_BAG_0, REAGENT_BAG_SLOT, true);
+
+    bot->EquipNewItem(dest, reagentBagId, true);
+}
+
 void PlayerbotFactory::InitBags(bool destroyOld)
 {
+    InitReagentBag(bot, destroyOld);
+
     uint32 const newItemId = 51809;  // Portable Hole
     ItemTemplate const* newProto = sObjectMgr->GetItemTemplate(newItemId);
     if (!newProto)
@@ -3238,11 +3437,11 @@ void PlayerbotFactory::InitTradeSkills()
     if (!sRandomPlayerbotMgr.IsRandomBot(bot))
         return;
 
-    uint32 const maxPrimaryTradeSkills =
-        std::min<uint32>(2, sWorld->getIntConfig(CONFIG_MAX_PRIMARY_TRADE_SKILL));
+    uint32 const maxPrimaryTradeSkills = GetMaxPrimaryTradeSkills(bot);
 
     uint16 firstSkill = sRandomPlayerbotMgr.GetValue(bot, "firstSkill");
     uint16 secondSkill = sRandomPlayerbotMgr.GetValue(bot, "secondSkill");
+    uint16 const storedThirdSkill = sRandomPlayerbotMgr.GetValue(bot, "thirdSkill");
     ProfessionRollType professionRollType =
         static_cast<ProfessionRollType>(sRandomPlayerbotMgr.GetValue(bot, "professionRollType"));
 
@@ -3285,6 +3484,7 @@ void PlayerbotFactory::InitTradeSkills()
         // A full randomization clears skills before this method. Keep a valid stored assignment stable and relearn it.
         addPrimarySkill(firstSkill);
         addPrimarySkill(secondSkill);
+        addPrimarySkill(storedThirdSkill);
     }
     else if (knownPrimarySkills.size() == 1)
     {
@@ -3304,6 +3504,8 @@ void PlayerbotFactory::InitTradeSkills()
             addPrimarySkill(firstSkill);
         if (isKnownPrimarySkill(secondSkill))
             addPrimarySkill(secondSkill);
+        if (isKnownPrimarySkill(storedThirdSkill))
+            addPrimarySkill(storedThirdSkill);
 
         for (uint16 skillId : knownPrimarySkills)
             addPrimarySkill(skillId);
@@ -3335,10 +3537,21 @@ void PlayerbotFactory::InitTradeSkills()
         }
     }
 
+    if (primarySkills.size() == 2 && maxPrimaryTradeSkills >= 3)
+    {
+        addPrimarySkill(storedThirdSkill);
+        if (primarySkills.size() == 2)
+            addPrimarySkill(ChooseThirdProfession(professionPairs, primarySkills));
+    }
+
     firstSkill = primarySkills.empty() ? 0 : primarySkills[0];
     secondSkill = primarySkills.size() > 1 ? primarySkills[1] : 0;
+    uint16 const thirdSkill = primarySkills.size() > 2 ? primarySkills[2] : 0;
     sRandomPlayerbotMgr.SetValue(bot, "firstSkill", firstSkill);
     sRandomPlayerbotMgr.SetValue(bot, "secondSkill", secondSkill);
+    // Only on change: below the unlock level this would be a database write on every level-up for nothing.
+    if (thirdSkill != storedThirdSkill)
+        sRandomPlayerbotMgr.SetValue(bot, "thirdSkill", thirdSkill);
 
     for (uint16 skillId : knownPrimarySkills)
     {
@@ -3729,6 +3942,10 @@ void PlayerbotFactory::SetRandomSkill(uint16 id)
 {
     uint32 maxValue = level * 5;
 
+    // Above level 90, level x 5 passes what a player of that level can train (800 at level 160 against 750).
+    if (sPlayerbotAIConfig.ProfessionRankCaps && IsProfessionSkill(id))
+        maxValue = std::min(maxValue, GetProfessionRankCap(level));
+
     // do not let skill go beyond limit even if maxlevel > blizzlike
     // if (level > 60)
     // {
@@ -3805,7 +4022,11 @@ void PlayerbotFactory::InitAvailableSpells()
                 continue;
 
             if (!trainer->CanTeachSpell(bot, trainerSpell))
+            {
+                if (trainer->GetTrainerType() == Trainer::Type::Tradeskill)
+                    LearnRankCoveredBySkill(bot, trainerSpell);
                 continue;
+            }
 
             if (trainerSpell->IsCastable())
                 bot->CastSpell(bot, trainerSpell->SpellId, true);
@@ -4182,6 +4403,22 @@ void PlayerbotFactory::ClearInventory()
 {
     DestroyItemsVisitor visitor(bot);
     IterateItems(&visitor);
+}
+
+// DarkChaos: refreshes before DestroyItemsVisitor kept quest items destroyed the start items of quests still in the
+// log, often the key of an object the quest asks to use.
+void PlayerbotFactory::RestoreQuestSourceItems()
+{
+    for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        uint32 const questId = bot->GetQuestSlotQuestId(slot);
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        if (!quest || !quest->GetSrcItemId() || bot->GetQuestStatus(questId) != QUEST_STATUS_INCOMPLETE ||
+            bot->HasItemCount(quest->GetSrcItemId(), 1, true))
+            continue;
+
+        bot->GiveQuestSourceItem(quest);
+    }
 }
 
 void PlayerbotFactory::ClearAllItems()
@@ -5027,6 +5264,25 @@ void PlayerbotFactory::InitGlyphs(bool increment)
 
         return ids;
     }();
+    // DarkChaos: GlyphProperties id -> the glyph item that inscribes it, for the greater glyphs below.
+    static std::unordered_map<uint32, uint32> const glyphItemByGlyph = []
+    {
+        std::unordered_map<uint32, uint32> items;
+        for (uint32 itemId : glyphItemIds)
+        {
+            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+            if (!proto)
+                continue;
+
+            for (uint32 spell = 0; spell < MAX_ITEM_PROTO_SPELLS; ++spell)
+                if (SpellInfo const* entry = sSpellMgr->GetSpellInfo(proto->Spells[spell].SpellId))
+                    for (uint32 effect = 0; effect <= EFFECT_2; ++effect)
+                        if (entry->Effects[effect].Effect == SPELL_EFFECT_APPLY_GLYPH)
+                            items.emplace(uint32(entry->Effects[effect].MiscValue), itemId);
+        }
+
+        return items;
+    }();
     for (uint32 glyphItemId : glyphItemIds)
     {
         ItemTemplate const* proto = sObjectMgr->GetItemTemplate(glyphItemId);
@@ -5034,6 +5290,11 @@ void PlayerbotFactory::InitGlyphs(bool increment)
             continue;
 
         if ((proto->AllowableClass & bot->getClassMask()) == 0 || (proto->AllowableRace & bot->getRaceMask()) == 0)
+            continue;
+
+        // DarkChaos: as the premade glyphs below, only what the bot's level may use (the greater glyphs of the
+        // professions' phase 6 need level 100).
+        if (proto->RequiredLevel > bot->GetLevel())
             continue;
 
         for (uint32 spell = 0; spell < MAX_ITEM_PROTO_SPELLS; spell++)
@@ -5100,6 +5361,22 @@ void PlayerbotFactory::InitGlyphs(bool increment)
             {
                 continue;
             }
+            // DarkChaos: the greater version of the listed glyph once the bot may use its item (level 100); it is of
+            // the listed glyph's kind, so the slot takes it.
+            if (uint32 const greater = DCProfessionsBots::GreaterGlyph(glyph))
+            {
+                auto const item = glyphItemByGlyph.find(greater);
+                ItemTemplate const* greaterProto =
+                    item != glyphItemByGlyph.end() ? sObjectMgr->GetItemTemplate(item->second) : nullptr;
+                if (greaterProto && (greaterProto->AllowableClass & bot->getClassMask()) &&
+                    (greaterProto->AllowableRace & bot->getRaceMask()) && greaterProto->RequiredLevel <= bot->GetLevel())
+                    glyph = greater;
+            }
+            // DarkChaos: never next to its greater or base glyph (SetGlyph skips the cast check that keeps players
+            // from it).
+            if (DCProfessionsBots::GlyphConflicts(bot, glyph, realSlot))
+                continue;
+
             GlyphPropertiesEntry const* glyphEntry = sGlyphPropertiesStore.LookupEntry(glyph);
             bot->CastSpell(bot, glyphEntry->SpellId,
                            TriggerCastFlags(TRIGGERED_FULL_MASK &
@@ -5136,6 +5413,10 @@ void PlayerbotFactory::InitGlyphs(bool increment)
 
                 uint32 id = ids[index];
                 if (chosen.find(id) != chosen.end())
+                    continue;
+
+                // DarkChaos: never next to its greater or base glyph.
+                if (DCProfessionsBots::GlyphConflicts(bot, id, realSlot))
                     continue;
 
                 chosen.insert(id);

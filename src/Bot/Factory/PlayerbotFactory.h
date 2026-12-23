@@ -97,6 +97,8 @@ public:
     void InitFood();
     void InitMounts();
     void InitBags(bool destroyOld = true);
+    // DarkChaos: a random bot's reagent bag (REAGENT_BAG_SLOT); InitBags and the bot's login call it
+    static void InitReagentBag(Player* bot, bool destroyOld);
     void ApplyEnchantAndGemsNew(bool destroyOld = true);
     void InitInstanceQuests();
     void UnbindInstance();
@@ -182,6 +184,10 @@ private:
     static uint16 ChooseComplementaryProfession(
         std::vector<WeightedProfessionPair> const& professionPairs, uint16 existingSkill);
     static uint16 ChooseSingleProfession(std::vector<WeightedProfessionPair> const& professionPairs);
+    static uint16 ChooseThirdProfession(std::vector<WeightedProfessionPair> const& professionPairs,
+                                        std::vector<uint16> const& knownSkills);
+    static uint32 GetMaxPrimaryTradeSkills(Player* bot);
+    static bool LearnRankCoveredBySkill(Player* bot, Trainer::Spell const* trainerSpell);
     static uint32 GetStoredOrRandomValue(Player* bot, std::string const& key, uint32 minValue, uint32 maxValue);
     static bool HasAnySpell(Player* bot, std::vector<uint32> const& spells);
     static bool LearnProfessionSpecialization(Player* bot,
@@ -202,6 +208,7 @@ private:
     void InitTalentsByTemplate(uint32 specNo);
     void InitQuests(std::list<uint32>& questMap, bool withRewardItem = true);
     void ClearInventory();
+    void RestoreQuestSourceItems();
     void ClearAllItems();
     void ResetQuests();
 

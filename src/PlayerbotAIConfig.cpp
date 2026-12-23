@@ -320,6 +320,12 @@ bool PlayerbotAIConfig::Initialize()
     //////////////////////////// Professions
     ClassMatchingProfessionChance =
         std::min<uint32>(100, sConfigMgr->GetOption<uint32>("Playerbots.ClassMatchingProfessionChance", 30));
+    ProfessionRankCaps = sConfigMgr->GetOption<bool>("Playerbots.ProfessionRankCaps", true);
+    ThirdProfession = sConfigMgr->GetOption<bool>("Playerbots.ThirdProfession", true);
+    // The realm's own third-slot rule (dc_third_profession.cpp, same defaults), so bots unlock it with players.
+    ThirdProfessionLevel = sConfigMgr->GetOption<bool>("DC.ThirdProfession.Enable", true, false)
+                               ? sConfigMgr->GetOption<uint32>("DC.ThirdProfession.UnlockLevel", 80, false)
+                               : 0;
     FishingDistanceFromMaster = sConfigMgr->GetOption<float>("Playerbots.FishingDistanceFromMaster", 10.0f);
     EndFishingWithMaster = sConfigMgr->GetOption<float>("Playerbots.EndFishingWithMaster", 30.0f);
     FishingDistance = sConfigMgr->GetOption<float>("Playerbots.FishingDistance", 40.0f);

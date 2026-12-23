@@ -268,6 +268,21 @@ ItemUsage ItemUsageValue::QueryItemUsageForEquip(ItemTemplate const* itemProto, 
     if (itemProto->Class == ITEM_CLASS_QUIVER)
         return QueryItemUsageForQuiver(itemProto);
 
+    // DarkChaos: a reagent bag fits only the reagent bag slot, which the equip test below does not know. A random bot
+    // takes one bigger than the bag it has there (PlayerbotFactory::InitReagentBag gives it the first); a
+    // player-controlled bot leaves the slot alone, since its owner on the old client would not see it
+    if (itemProto->IsReagentBag())
+    {
+        if (!bot->CanUseReagentBag() || !sRandomPlayerbotMgr.IsRandomBot(bot))
+            return ITEM_USAGE_NONE;
+
+        Item const* equipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, REAGENT_BAG_SLOT);
+        if (equipped && equipped->GetTemplate()->ContainerSlots >= itemProto->ContainerSlots)
+            return ITEM_USAGE_NONE;
+
+        return ITEM_USAGE_EQUIP;
+    }
+
     Item* pItem = Item::CreateItem(itemProto->ItemId, 1, bot);
     if (!pItem)
         return ITEM_USAGE_NONE;
