@@ -290,10 +290,15 @@ bool CheckMountStateAction::Mount()
             return true;
     }
 
-    if (!items.empty() && UseItemAuto(*items.begin()))
+    if (!items.empty())
     {
-        HoldForMountCast(items.front()->GetTemplate()->Spells[0].SpellId);
-        return true;
+        // The use can consume and delete the item: read its spell before.
+        uint32 const itemSpellId = items.front()->GetTemplate()->Spells[0].SpellId;
+        if (UseItemAuto(items.front()))
+        {
+            HoldForMountCast(itemSpellId);
+            return true;
+        }
     }
 
     if (!bot->isMoving())
