@@ -42,6 +42,13 @@
 #include "PerfMonitor.h"
 #include "cmath"
 #include <chrono>
+#include <cstdlib>
+#include <mutex>
+#include <string_view>
+#include <unordered_map>
+#if defined(__GLIBC__)
+#include <execinfo.h>
+#endif
 
 namespace
 {
@@ -103,6 +110,105 @@ namespace
                 pmo->finish();
 
         return skip;
+    }
+
+    // Map-change trace of bots, only with the "playerbots" logger at debug level.
+    constexpr int MAP_TRACE_MAX_FRAMES = 20;
+
+    struct BotMapTrace
+    {
+        uint32 mapId = MAPID_INVALID;
+        uint32 requestedMapId = MAPID_INVALID;
+    };
+
+    std::mutex BotMapTraceLock;
+    std::unordered_map<ObjectGuid, BotMapTrace> BotMapTraces;
+
+    bool MapTraceEnabled()
+    {
+        return sLog->ShouldLog("playerbots", LOG_LEVEL_DEBUG);
+    }
+
+    // Frames as "worldserver(+0x...)": the offsets match the addresses that "nm worldserver" shows.
+    std::string CallStackText()
+    {
+#if defined(__GLIBC__)
+        void* frames[MAP_TRACE_MAX_FRAMES];
+        int const count = backtrace(frames, MAP_TRACE_MAX_FRAMES);
+        char** symbols = backtrace_symbols(frames, count);
+        if (!symbols)
+            return "-";
+
+        std::string text;
+        for (int i = 1; i < count; ++i)
+        {
+            std::string_view symbol(symbols[i]);
+            size_t const open = symbol.find('(');
+            size_t const slash = symbol.rfind('/', open);
+            size_t const close = symbol.find(')', open);
+            size_t const begin = slash == std::string_view::npos ? 0 : slash + 1;
+            size_t const end = close == std::string_view::npos ? symbol.size() : close + 1;
+            if (!text.empty())
+                text += ' ';
+
+            text += symbol.substr(begin, end - begin);
+        }
+
+        free(symbols);
+        return text;
+#else
+        return "-";
+#endif
+    }
+
+    void TraceBotFarTeleport(Player* player, PlayerbotAI* botAI, uint32 mapId, float x, float y, float z,
+                             uint32 options)
+    {
+        {
+            std::lock_guard<std::mutex> lock(BotMapTraceLock);
+            BotMapTraces[player->GetGUID()].requestedMapId = mapId;
+        }
+
+        LOG_DEBUG("playerbots",
+                  "[MapTrace] Bot {} (level {}) teleport request map {} ({:.2f}, {:.2f}, {:.2f}) -> map {} ({:.2f}, "
+                  "{:.2f}, {:.2f}) options {} alive {} flight {} taxi {}->{} motion {} rpg {} stack {}",
+                  player->GetName(), player->GetLevel(), player->GetMapId(), player->GetPositionX(),
+                  player->GetPositionY(), player->GetPositionZ(), mapId, x, y, z, options, player->IsAlive(),
+                  player->IsInFlight(), player->m_taxi.GetTaxiSource(), player->m_taxi.GetTaxiDestination(),
+                  uint32(player->GetMotionMaster()->GetCurrentMovementGeneratorType()),
+                  NewRpgInfo::StatusName(botAI->rpgInfo.GetStatus()), CallStackText());
+    }
+
+    // Every map change of a bot goes through Player::TeleportTo, except the login. Log the other ones.
+    // Record all players: a bot gets its AI only after the map entry of its login.
+    void TraceBotMapEntry(Player* player)
+    {
+        uint32 const mapId = player->GetMapId();
+        uint32 lastMapId = MAPID_INVALID;
+        uint32 requestedMapId = MAPID_INVALID;
+        {
+            std::lock_guard<std::mutex> lock(BotMapTraceLock);
+            BotMapTrace& trace = BotMapTraces[player->GetGUID()];
+            lastMapId = trace.mapId;
+            requestedMapId = trace.requestedMapId;
+            trace.mapId = mapId;
+            trace.requestedMapId = MAPID_INVALID;
+        }
+
+        if (lastMapId == MAPID_INVALID || lastMapId == mapId || requestedMapId == mapId || !GET_PLAYERBOT_AI(player))
+            return;
+
+        LOG_DEBUG("playerbots",
+                  "[MapTrace] Bot {} (level {}) entered map {} ({:.2f}, {:.2f}, {:.2f}) from map {} without a teleport "
+                  "request (requested map {}) stack {}",
+                  player->GetName(), player->GetLevel(), mapId, player->GetPositionX(), player->GetPositionY(),
+                  player->GetPositionZ(), lastMapId, requestedMapId, CallStackText());
+    }
+
+    void ForgetBotMapTrace(Player* player)
+    {
+        std::lock_guard<std::mutex> lock(BotMapTraceLock);
+        BotMapTraces.erase(player->GetGUID());
     }
 }
 
@@ -248,6 +354,8 @@ public:
 
     void OnPlayerBeforeLogout(Player* player) override
     {
+        ForgetBotMapTrace(player);
+
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
         {
             PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
@@ -275,9 +383,13 @@ public:
             alreadySignedByAccount = false;
     }
 
-    bool OnPlayerBeforeTeleport(Player* /*player*/, uint32 /*mapid*/, float /*x*/, float /*y*/, float /*z*/,
-                                float /*orientation*/, uint32 /*options*/, Unit* /*target*/) override
+    bool OnPlayerBeforeTeleport(Player* player, uint32 mapid, float x, float y, float z, float /*orientation*/,
+                                uint32 options, Unit* /*target*/) override
     {
+        if (player && player->IsInWorld() && player->GetMapId() != mapid && MapTraceEnabled())
+            if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(player))
+                TraceBotFarTeleport(player, botAI, mapid, x, y, z, options);
+
         /* for now commmented out until proven its actually required
         * havent seen any proof CleanVisibilityReferences() is needed
 
@@ -324,6 +436,9 @@ public:
     // Bots update map strategies in HandleTeleportAck, which selfbots never reach.
     void OnPlayerMapChanged(Player* player) override
     {
+        if (MapTraceEnabled())
+            TraceBotMapEntry(player);
+
         if (!IsSelfBot(player))
             return;
 
@@ -502,6 +617,13 @@ public:
 
     void OnDestructPlayer(Player* player) override
     {
+        // A Player whose load from the database failed (no characters row, another account's character, or a banned
+        // one: Player::LoadFromDB returns before Object::_Create) is deleted with no update fields, so GetGUID would
+        // read a null pointer. It never got a botAI nor a PlayerbotMgr: nothing to free. Its name is still empty,
+        // because LoadFromDB and Create set it right after Object::_Create.
+        if (!player || player->GetName().empty())
+            return;
+
         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
 
         if (botAI != nullptr)

@@ -74,8 +74,10 @@ bool SmartDestroyItemAction::Execute(Event /*event*/)
     if (bagSpace < BAG_SPACE_DESTROY_THRESHOLD)
         return false;
 
-    // Only destroy grey items when the master is a real player or SelfBot, and the bot is in a real guild.
-    if (botAI->HasGameClientMaster() && botAI->IsInRealGuild())
+    // Only destroy grey items when the master is a real player or SelfBot. DC drops upstream's "and the bot is in a
+    // real guild": a player's LFG bots sit in bot guilds and a guildless player's alts in none, and both would fall
+    // through to the aggressive branch below (see the comment above isUseful).
+    if (botAI->HasGameClientMaster())
     {
         FindItemsToTradeByQualityVisitor visitor(ITEM_QUALITY_POOR, 5);
         IterateItems(&visitor, ITERATE_ITEMS_IN_BAGS);

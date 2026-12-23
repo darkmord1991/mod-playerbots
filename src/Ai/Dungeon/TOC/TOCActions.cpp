@@ -148,15 +148,15 @@ bool ToCLanceAction::Execute(Event /*event*/)
         }
     }
 
-    // If we found the lance, equip it
+    // If we found the lance, equip it. SwapItem also takes it out of its bag slot, which would otherwise keep
+    // pointing at it and dangle once the lance is destroyed.
     if (lanceItem)
     {
         // First unequip current weapon if it exists
         if (oldWeapon)
             bot->SwapItem(oldWeapon->GetPos(), lanceItem->GetPos());
-
         else
-            bot->EquipItem(EQUIPMENT_SLOT_MAINHAND, lanceItem, true);
+            bot->SwapItem(lanceItem->GetPos(), (INVENTORY_SLOT_BAG_0 << 8) | EQUIPMENT_SLOT_MAINHAND);
 
         return true;
     }

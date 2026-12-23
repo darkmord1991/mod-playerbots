@@ -39,6 +39,23 @@ static bool IsNameInExcludeList(Player* bot, std::vector<std::string> const& exc
     return std::find(excludeList.begin(), excludeList.end(), bot->GetName()) != excludeList.end();
 }
 
+// The level-up teleport skips bots under LEVEL_TELEPORT_GUARD_MIN_LEVEL, as they are usually in their starting area.
+// A re-roll can give such a level to a bot in any zone, so teleport it to the hubs for its new level here.
+static void TeleportRerolledLowLevelBot(Player* bot)
+{
+    if (!sPlayerbotAIConfig.AutoTeleportForLevel || !RandomPlayerbotMgr::LevelTeleportGuard())
+        return;
+
+    if (bot->GetLevel() >= RandomPlayerbotMgr::LEVEL_TELEPORT_GUARD_MIN_LEVEL)
+        return;
+
+    PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
+    if (!botAI || botAI->HasGameClientMaster())
+        return;
+
+    sRandomPlayerbotMgr.RandomTeleportForLevel(bot);
+}
+
 // Checks if the given bot is present in any real player's friends list.
 static bool BotInFriendList(Player* bot, std::vector<uint32> const& socialFriendsList)
 {
@@ -365,6 +382,8 @@ void RandomBotLevelMgr::AdjustBotToRange(Player* bot, int targetRangeIndex, Team
         PlayerbotFactory tempFactory(bot, newLevel);
         tempFactory.InitTalentsTree(false, true, true);
     }
+
+    TeleportRerolledLowLevelBot(bot);
 
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
     LOG_TRACE("playerbots",
@@ -859,6 +878,7 @@ void RandomBotLevelMgr::ResetBot(Player* player, uint8 currentLevel)
 
     PlayerbotFactory newFactory(player, levelToResetTo);
     newFactory.Randomize(false);
+    TeleportRerolledLowLevelBot(player);
 
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
     LOG_DEBUG("playerbots", "[RandomBotLevelMgr] ResetBot: Bot '{}' - {} at level {} was reset to level {}.",
@@ -882,6 +902,7 @@ void RandomBotLevelMgr::SkipBotLevel(Player* player, uint8 currentLevel)
 
     PlayerbotFactory newFactory(player, levelToSkipTo);
     newFactory.Randomize(false);
+    TeleportRerolledLowLevelBot(player);
 
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
     LOG_DEBUG("playerbots", "[RandomBotLevelMgr] SkipBotLevel: Bot '{}' - {} at level {} was skipped to level {}.",

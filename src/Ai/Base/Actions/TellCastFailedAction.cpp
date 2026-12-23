@@ -18,7 +18,9 @@ bool TellCastFailedAction::Execute(Event event)
     p >> castCount >> spellId >> result;
     botAI->SpellInterrupted(spellId);
 
-    if (result == SPELL_CAST_OK)
+    // DONT_REPORT only releases a cast the client still has pending (a dropped queued cast, a request the server
+    // ignored); the client shows nothing for it, so the bot does not report it either.
+    if (result == SPELL_CAST_OK || result == SPELL_FAILED_DONT_REPORT)
         return false;
 
     SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
