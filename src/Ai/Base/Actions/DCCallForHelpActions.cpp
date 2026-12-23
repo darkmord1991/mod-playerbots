@@ -71,6 +71,7 @@ bool DCFleeHopelessAttackerAction::Execute(Event /*event*/)
 
     if (IsFleeStalled(now))
     {
+        _runLastMs = 0;  // the next flee starts a new run from where the bot is then
         _fleeFailures = FLEE_MAX_FAILURES;
         _fleeFailedFrom = attacker->GetGUID();
         _fleeFailedMs = now;
