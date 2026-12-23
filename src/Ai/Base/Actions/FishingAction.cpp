@@ -367,6 +367,8 @@ bool EquipFishingPoleAction::isUseful()
     if (IsFishingPole(mainHand))
         return false;
 
+    // The pole of an earlier check can be gone, and a true below does not always find a new one.
+    _pole = nullptr;
     for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
     {
         if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))

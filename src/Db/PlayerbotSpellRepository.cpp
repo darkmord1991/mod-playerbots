@@ -95,8 +95,8 @@ void PlayerbotSpellRepository::Initialize()
 
         for (SpellEffectInfo const& spellEffectInfo : spellInfo->GetEffects())
         {
-            if ((spellEffectInfo.Effect == SPELL_EFFECT_OPEN_LOCK || spellEffectInfo.Effect == SPELL_EFFECT_SKINNING) &&
-                spellEffectInfo.MiscValue)
+            // The misc value of a skinning effect is a kind of corpse, not a lock type.
+            if (spellEffectInfo.Effect == SPELL_EFFECT_OPEN_LOCK && spellEffectInfo.MiscValue)
                 _openingSpells[uint32(spellEffectInfo.MiscValue)].push_back(spellId);
         }
     }

@@ -58,7 +58,7 @@ static bool BotWantsToken(ItemTemplate const* proto, Player* bot, ItemUsage usag
     if (sRandomItemMgr.GetTokenQuests(proto->ItemId).empty())
         return proto->AllowableClass & bot->getClassMask();
 
-    return usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE || usage == ITEM_USAGE_BAD_EQUIP;
+    return usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE;
 }
 
 bool LootRollAction::Execute(Event /*event*/)
@@ -106,7 +106,7 @@ bool LootRollAction::Execute(Event /*event*/)
             {
                 case ITEM_CLASS_WEAPON:
                 case ITEM_CLASS_ARMOR:
-                    if (usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE || usage == ITEM_USAGE_BAD_EQUIP)
+                    if (usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE)
                     {
                         if (!RollUniqueCheck(proto, bot))
                             vote = NEED;
@@ -182,9 +182,9 @@ RollVote LootRollAction::CalculateRollVote(ItemTemplate const* proto, ItemUsage 
         case ITEM_USAGE_EQUIP:
         case ITEM_USAGE_REPLACE:
         case ITEM_USAGE_GUILD_TASK:
-        case ITEM_USAGE_BAD_EQUIP:
             needVote = NEED;
             break;
+        case ITEM_USAGE_BAD_EQUIP:
         case ITEM_USAGE_SKILL:
         case ITEM_USAGE_USE:
         case ITEM_USAGE_AH:
@@ -280,7 +280,7 @@ bool RollAction::Execute(Event event)
 
     ItemUsage usage = AI_VALUE2(ItemUsage, "item usage", itemUsageParam);
     bool const isGear = proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR;
-    bool const isUpgrade = usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE || usage == ITEM_USAGE_BAD_EQUIP;
+    bool const isUpgrade = usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE;
     if (sRandomItemMgr.IsRewardToken(proto) ? BotWantsToken(proto, bot, usage) : isGear && isUpgrade)
         bot->DoRandomRoll(1, 100);
 
