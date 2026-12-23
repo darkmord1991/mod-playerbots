@@ -127,6 +127,13 @@ bool HasQuestToAcceptOrReward(Player* bot, WorldObject* object)
             continue;
 
         QuestStatus const& status = bot->GetQuestStatus(item.QuestId);
+
+        // The accept menu refuses low-priority quests, so this giver has no offer. DarkChaos: a finished one can still
+        // be handed in here.
+        if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
+            status == QUEST_STATUS_NONE && botAI && botAI->lowPriorityQuest.count(item.QuestId))
+            continue;
+
         if (status == QUEST_STATUS_NONE && bot->CanTakeQuest(quest, false) && bot->CanAddQuest(quest, false) &&
             IsQuestWorthDoing(bot, quest) && IsQuestCapableDoing(bot, quest))
         {

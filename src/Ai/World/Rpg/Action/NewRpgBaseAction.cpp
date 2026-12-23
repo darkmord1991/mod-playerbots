@@ -43,7 +43,16 @@
 #include "TravelMgr.h"
 #include "G3D/Vector2.h"
 #include <algorithm>
+#include <limits>
 #include <utility>
+
+namespace
+{
+constexpr float CrossMapPoiRank = 1.0e9f;
+constexpr float NoPointRank = 2.0e9f;
+constexpr uint64 PressureLogHashOffset = 14695981039346656037ull;
+constexpr uint64 PressureLogHashPrime = 1099511628211ull;
+}
 
 bool NewRpgBaseAction::isUseful() { return !bot->isMoving() || bot->IsInFlight(); }
 
@@ -248,9 +257,7 @@ bool NewRpgBaseAction::InteractWithNpcOrGameObjectForQuest(ObjectGuid guid)
         if (!quest)
             continue;
 
-        QuestStatus const& status = bot->GetQuestStatus(item.QuestId);
-        if (status == QUEST_STATUS_NONE && bot->CanTakeQuest(quest, false) && bot->CanAddQuest(quest, false) &&
-            NewRpgHelpers::IsQuestWorthDoing(bot, quest) && NewRpgHelpers::IsQuestCapableDoing(bot, quest))
+        if (IsQuestAcceptableFromMenu(item.QuestId, quest))
         {
             AcceptQuest(quest, guid);
             if (botAI->GetMaster())
@@ -262,7 +269,7 @@ bool NewRpgBaseAction::InteractWithNpcOrGameObjectForQuest(ObjectGuid guid)
             botAI->RecordQuestAccepted(quest->GetQuestId());
             LOG_DEBUG("playerbots", "[New RPG] {} accept quest {}", bot->GetName(), quest->GetQuestId());
         }
-        if (status == QUEST_STATUS_COMPLETE && bot->CanRewardQuest(quest, 0, false))
+        if (bot->GetQuestStatus(item.QuestId) == QUEST_STATUS_COMPLETE && bot->CanRewardQuest(quest, 0, false))
         {
             TurnInQuest(quest, guid);
             if (botAI->GetMaster())
@@ -434,7 +441,26 @@ bool NewRpgBaseAction::OrganizeQuestLog()
         return false;
     rpgInfo.questLogOrganizedAt = getMSTime();
 
-    int32 dropped = 0;
+    auto dropSlot = [&](uint16 slot, Quest const* quest, QuestDropReason reason) -> bool
+    {
+        LOG_DEBUG("playerbots", "[New RPG] {} drop quest {}", bot->GetName(), quest->GetQuestId());
+        WorldPacket packet(CMSG_QUESTLOG_REMOVE_QUEST);
+        packet << (uint8)slot;
+        WorldPackets::Quest::QuestLogRemoveQuest removeQuest(std::move(packet));
+        removeQuest.Read();
+        bot->GetSession()->HandleQuestLogRemoveQuest(removeQuest);
+        if (bot->GetQuestSlotQuestId(slot) != 0)
+            return false;
+
+        if (botAI->GetMaster())
+            botAI->TellMasterNoFacing(PlayerbotTextMgr::instance().GetBotTextOrDefault(
+                "new_rpg_quest_dropped",
+                "Quest dropped %quest",
+                {{"%quest", ChatHelper::FormatQuest(quest)}}));
+        botAI->RecordQuestDropped(quest->GetQuestId(), reason);
+        return true;
+    };
+
     // remove quests that not worth doing or not capable of doing
     for (uint16 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
     {
@@ -451,28 +477,33 @@ bool NewRpgBaseAction::OrganizeQuestLog()
             QuestDropReason const reason = !worthDoing    ? QuestDropReason::NotWorth
                                            : !capableDoing ? QuestDropReason::NotCapable
                                                            : QuestDropReason::Failed;
-            LOG_DEBUG("playerbots", "[New RPG] {} drop quest {}", bot->GetName(), questId);
-            WorldPacket packet(CMSG_QUESTLOG_REMOVE_QUEST);
-            packet << (uint8)i;
-            WorldPackets::Quest::QuestLogRemoveQuest removeQuest(std::move(packet));
-            removeQuest.Read();
-            bot->GetSession()->HandleQuestLogRemoveQuest(removeQuest);
-            if (botAI->GetMaster())
-                botAI->TellMasterNoFacing(PlayerbotTextMgr::instance().GetBotTextOrDefault(
-                    "new_rpg_quest_dropped",
-                    "Quest dropped %quest",
-                    {{"%quest", ChatHelper::FormatQuest(quest)}}));
-            botAI->RecordQuestDropped(questId, reason);
-            dropped++;
+            if (dropSlot(i, quest, reason) && i < capacity)
+                ++freeSlotNum;
         }
     }
 
-    // drop more than 8 quests at once to avoid repeated accept and drop
-    if (dropped >= 8)
-        return true;
+    if (freeSlotNum < 2)
+    {
+        // Skip the scan when the quest log did not change since the last scan. A quest the bot gave up on counts as a
+        // change (DarkChaos): it goes first below.
+        uint64 logKey = PressureLogHashOffset;
+        for (uint16 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
+        {
+            uint32 const questId = bot->GetQuestSlotQuestId(i);
+            logKey ^= questId;
+            logKey *= PressureLogHashPrime;
+            logKey ^= botAI->lowPriorityQuest.count(questId);
+            logKey *= PressureLogHashPrime;
+        }
 
-    // DarkChaos: the next stage keeps a finished quest the bot can still hand in from where it is, so the work
-    // is not thrown away. A quest it already failed to hand in is not kept.
+        if (rpgInfo.pressureLogKey == logKey)
+            return true;
+
+        rpgInfo.pressureLogKey = logKey;
+    }
+
+    // DarkChaos: a finished quest the bot can still hand in from where it is stays, so the work is not thrown away. A
+    // quest it already failed to hand in is not kept.
     auto const awaitsTurnIn = [this](uint32 questId)
     {
         if (bot->GetQuestStatus(questId) != QUEST_STATUS_COMPLETE || botAI->lowPriorityQuest.count(questId))
@@ -482,67 +513,91 @@ bool NewRpgBaseAction::OrganizeQuestLog()
         return GetQuestPOIPosAndObjectiveIdx(questId, poiInfo, true);
     };
 
-    // remove festival/class quests and quests in different zone
-    for (uint16 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
+    while (freeSlotNum < 2)
     {
-        uint32 questId = bot->GetQuestSlotQuestId(i);
-        if (!questId || awaitsTurnIn(questId))
-            continue;
-
-        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-        const int64_t botZoneId = this->bot->GetZoneId();
-
-        int32 const zoneOrSort = quest->GetZoneOrSort();
-        bool const otherZone = zoneOrSort > 0 && zoneOrSort != botZoneId &&
-                               !TravelMgr::instance().IsQuestHandledInZone(questId, static_cast<uint32>(botZoneId));
-        if (zoneOrSort < 0 || otherZone)
+        uint16 worstSlot = MAX_QUEST_LOG_SIZE;
+        float worstRank = -1.0f;
+        for (uint16 i = 0; i < capacity; ++i)
         {
-            QuestDropReason const reason = zoneOrSort < 0 ? QuestDropReason::ClassOrHoliday
-                                                          : QuestDropReason::OtherZone;
-            LOG_DEBUG("playerbots", "[New RPG] {} drop quest {}", bot->GetName(), questId);
-            WorldPacket packet(CMSG_QUESTLOG_REMOVE_QUEST);
-            packet << (uint8)i;
-            WorldPackets::Quest::QuestLogRemoveQuest removeQuest(std::move(packet));
-            removeQuest.Read();
-            bot->GetSession()->HandleQuestLogRemoveQuest(removeQuest);
-            if (botAI->GetMaster())
-                botAI->TellMasterNoFacing(PlayerbotTextMgr::instance().GetBotTextOrDefault(
-                    "new_rpg_quest_dropped",
-                    "Quest dropped %quest",
-                    {{"%quest", ChatHelper::FormatQuest(quest)}}));
-            botAI->RecordQuestDropped(questId, reason);
-            dropped++;
+            uint32 questId = bot->GetQuestSlotQuestId(i);
+            if (!questId)
+                continue;
+
+            Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+            // Never drop sort quests (class, profession, holiday).
+            if (quest->GetZoneOrSort() < 0)
+                continue;
+
+            float const rank = GetQuestPressureRank(quest);
+            if (rank > worstRank && !awaitsTurnIn(questId))
+            {
+                worstRank = rank;
+                worstSlot = i;
+            }
         }
-    }
 
-    if (dropped >= 8)
-        return true;
+        if (worstSlot == MAX_QUEST_LOG_SIZE)
+            break;
 
-    // DarkChaos: upstream cleared the whole log here. A zone that offers more quests than the bot has slots
-    // then lost every quest the bot was working on, over and over. Only the quests the bot has given up on go;
-    // the others wait until a turn-in frees a slot.
-    for (uint16 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
-    {
-        uint32 questId = bot->GetQuestSlotQuestId(i);
-        if (!questId || !botAI->lowPriorityQuest.count(questId))
-            continue;
+        Quest const* worstQuest = sObjectMgr->GetQuestTemplate(bot->GetQuestSlotQuestId(worstSlot));
+        if (!dropSlot(worstSlot, worstQuest, QuestDropReason::LogFull))
+            break;
 
-        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-        LOG_DEBUG("playerbots", "[New RPG] {} drop quest {}", bot->GetName(), questId);
-        WorldPacket packet(CMSG_QUESTLOG_REMOVE_QUEST);
-        packet << (uint8)i;
-        WorldPackets::Quest::QuestLogRemoveQuest removeQuest(std::move(packet));
-        removeQuest.Read();
-        bot->GetSession()->HandleQuestLogRemoveQuest(removeQuest);
-        if (botAI->GetMaster())
-            botAI->TellMasterNoFacing(PlayerbotTextMgr::instance().GetBotTextOrDefault(
-                "new_rpg_quest_dropped",
-                "Quest dropped %quest",
-                {{"%quest", ChatHelper::FormatQuest(quest)}}));
-        botAI->RecordQuestDropped(questId, QuestDropReason::LogFull);
+        // If the bot can accept the quest again, it accepts and drops it in a loop.
+        botAI->lowPriorityQuest.insert(worstQuest->GetQuestId());
+        freeSlotNum++;
     }
 
     return true;
+}
+
+float NewRpgBaseAction::GetQuestPressureRank(Quest const* quest)
+{
+    uint32 const questId = quest->GetQuestId();
+    if (botAI->lowPriorityQuest.count(questId))
+        return std::numeric_limits<float>::max();
+
+    // Use x/y only: a height lookup can load the terrain of a far grid.
+    bool const complete = bot->GetQuestStatus(questId) == QUEST_STATUS_COMPLETE;
+    float nearest = std::numeric_limits<float>::max();
+    bool hasOtherMapPoi = false;
+    if (QuestPOIVector const* pois = sObjectMgr->GetQuestPOIVector(questId))
+    {
+        for (QuestPOI const& poi : *pois)
+        {
+            // A completed quest uses only its turn-in POI (ObjectiveIndex -1).
+            if ((complete && poi.ObjectiveIndex != -1) || poi.points.empty())
+                continue;
+
+            if (!IsPoiOnBotMap(poi.MapId))
+            {
+                hasOtherMapPoi = true;
+                continue;
+            }
+
+            float dx = 0.0f, dy = 0.0f;
+            for (QuestPOIPoint const& point : poi.points)
+            {
+                dx += point.x;
+                dy += point.y;
+            }
+            nearest = std::min(nearest, bot->GetDistance2d(dx / poi.points.size(), dy / poi.points.size()));
+        }
+    }
+
+    if (nearest < std::numeric_limits<float>::max())
+        return nearest;
+
+    // DarkChaos: many quests of the leveling continents have no POI. Their spawns tell where they are done.
+    std::vector<POIInfo> spawns;
+    if (GetCraterQuestlinePos(quest, spawns, true) || GetDCQuestSpawnPos(quest, spawns, true))
+    {
+        for (POIInfo const& spawn : spawns)
+            nearest = std::min(nearest, bot->GetDistance2d(spawn.pos.x, spawn.pos.y));
+        return nearest;
+    }
+
+    return hasOtherMapPoi ? CrossMapPoiRank : NoPointRank;
 }
 
 bool NewRpgBaseAction::SearchQuestGiverAndAcceptOrReward()
@@ -582,6 +637,16 @@ bool NewRpgBaseAction::SearchQuestGiverAndAcceptOrReward()
     return MoveWorldObjectTo(npcOrGo);
 }
 
+bool NewRpgBaseAction::IsQuestAcceptableFromMenu(uint32 questId, Quest const* quest)
+{
+    if (botAI->lowPriorityQuest.find(questId) != botAI->lowPriorityQuest.end())
+        return false;
+
+    return bot->GetQuestStatus(questId) == QUEST_STATUS_NONE && bot->CanTakeQuest(quest, false) &&
+           bot->CanAddQuest(quest, false) && NewRpgHelpers::IsQuestWorthDoing(bot, quest) &&
+           NewRpgHelpers::IsQuestCapableDoing(bot, quest);
+}
+
 static std::vector<float> GenerateRandomWeights(int n)
 {
     std::vector<float> weights(n);
@@ -599,6 +664,47 @@ static std::vector<float> GenerateRandomWeights(int n)
     return weights;
 }
 
+bool NewRpgBaseAction::AddQuestPoi(uint32 questId, QuestPOI const& qPoi, std::vector<POIInfo>& poiInfo,
+                                   std::vector<POIInfo>& otherZone)
+{
+    if (qPoi.points.empty())
+        return false;
+
+    float dx = 0.0f, dy = 0.0f;
+    std::vector<float> weights = GenerateRandomWeights(qPoi.points.size());
+    for (size_t i = 0; i < qPoi.points.size(); i++)
+    {
+        QuestPOIPoint const& point = qPoi.points[i];
+        dx += point.x * weights[i];
+        dy += point.y * weights[i];
+    }
+
+    if (bot->GetDistance2d(dx, dy) >= 1500.0f)
+        return false;
+
+    // DarkChaos: the ground height under the point is the top surface. A turn-in in a cave, a cellar or a building
+    // under a hill stands far below it (Tracker Val'zij 200 yd, Bruor Ironbane 159 yd), so the bot waited on the hill
+    // over its head and gave up after five minutes. Go to the turn-in's own spawn when one stands at the point.
+    std::optional<float> spawnZ;
+    if (qPoi.ObjectiveIndex == -1)
+        if (WorldPosition const* ender = DCQuestSpawnIndex::FindEnderNear(questId, bot->GetMapId(), bot->GetPhaseMask(),
+                                                                          dx, dy, turnInSpawnRadius))
+        {
+            dx = ender->GetPositionX();
+            dy = ender->GetPositionY();
+            spawnZ = ender->GetPositionZ();
+        }
+
+    float const dz =
+        spawnZ ? *spawnZ : std::max(bot->GetMap()->GetHeight(dx, dy, MAX_HEIGHT), bot->GetMap()->GetWaterLevel(dx, dy));
+    if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
+        return false;
+
+    uint32 const zoneId = bot->GetMap()->GetZoneId(bot->GetPhaseMask(), dx, dy, dz);
+    (zoneId == bot->GetZoneId() ? poiInfo : otherZone).push_back({{dx, dy}, qPoi.ObjectiveIndex, spawnZ});
+    return true;
+}
+
 bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector<POIInfo>& poiInfo, bool toComplete)
 {
     Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
@@ -614,10 +720,11 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
 
     QuestStatusData const& q_status = bot->getQuestStatusMap().at(questId);
 
+    // DarkChaos: points in another zone, kept for when the bot's own zone and the spawn index have none.
+    std::vector<POIInfo> otherZone;
+
     if (toComplete && q_status.Status == QUEST_STATUS_COMPLETE)
     {
-        // DarkChaos: turn-in points in another zone, kept for when the bot's own zone and the spawn index have none.
-        std::vector<POIInfo> otherZone;
         for (QuestPOI const& qPoi : *poiVector)
         {
             if (!IsPoiOnBotMap(qPoi.MapId))
@@ -627,48 +734,7 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
             if (qPoi.ObjectiveIndex != -1)
                 continue;
 
-            if (qPoi.points.size() == 0)
-                continue;
-
-            float dx = 0, dy = 0;
-            std::vector<float> weights = GenerateRandomWeights(qPoi.points.size());
-            for (size_t i = 0; i < qPoi.points.size(); i++)
-            {
-                QuestPOIPoint const& point = qPoi.points[i];
-                dx += point.x * weights[i];
-                dy += point.y * weights[i];
-            }
-
-            if (bot->GetDistance2d(dx, dy) >= 1500.0f)
-                continue;
-
-            // DarkChaos: the ground height under the point is the top surface. A turn-in in a cave, a cellar or a
-            // building under a hill stands far below it (Tracker Val'zij 200 yd, Bruor Ironbane 159 yd), so the
-            // bot waited on the hill over its head and gave up after five minutes. Go to the turn-in's own spawn
-            // when one stands at the point.
-            std::optional<float> spawnZ;
-            if (WorldPosition const* ender = DCQuestSpawnIndex::FindEnderNear(
-                    questId, bot->GetMapId(), bot->GetPhaseMask(), dx, dy, turnInSpawnRadius))
-            {
-                dx = ender->GetPositionX();
-                dy = ender->GetPositionY();
-                spawnZ = ender->GetPositionZ();
-            }
-
-            float dz =
-                spawnZ ? *spawnZ
-                       : std::max(bot->GetMap()->GetHeight(dx, dy, MAX_HEIGHT), bot->GetMap()->GetWaterLevel(dx, dy));
-
-            if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
-                continue;
-
-            if (bot->GetZoneId() != bot->GetMap()->GetZoneId(bot->GetPhaseMask(), dx, dy, dz))
-            {
-                otherZone.push_back({{dx, dy}, qPoi.ObjectiveIndex, spawnZ});
-                continue;
-            }
-
-            poiInfo.push_back({{dx, dy}, qPoi.ObjectiveIndex, spawnZ});
+            AddQuestPoi(questId, qPoi, poiInfo, otherZone);
         }
 
         if (poiInfo.empty() && GetDCQuestSpawnPos(quest, poiInfo, toComplete))
@@ -737,35 +803,16 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
         }
         if (!inComplete)
             continue;
-        if (qPoi.points.size() == 0)
-            continue;
-        float dx = 0, dy = 0;
-        std::vector<float> weights = GenerateRandomWeights(qPoi.points.size());
-        for (size_t i = 0; i < qPoi.points.size(); i++)
-        {
-            QuestPOIPoint const& point = qPoi.points[i];
-            dx += point.x * weights[i];
-            dy += point.y * weights[i];
-        }
-
-        if (bot->GetDistance2d(dx, dy) >= 1500.0f)
-            continue;
-
-        float dz = std::max(bot->GetMap()->GetHeight(dx, dy, MAX_HEIGHT), bot->GetMap()->GetWaterLevel(dx, dy));
-
-        if (dz == INVALID_HEIGHT || dz == VMAP_INVALID_HEIGHT_VALUE)
-            continue;
-
-        if (bot->GetZoneId() != bot->GetMap()->GetZoneId(bot->GetPhaseMask(), dx, dy, dz))
-            continue;
-
-        poiInfo.push_back({{dx, dy}, qPoi.ObjectiveIndex});
+        AddQuestPoi(questId, qPoi, poiInfo, otherZone);
     }
 
-    if (poiInfo.size() == 0)
-        return GetDCQuestSpawnPos(quest, poiInfo, toComplete);
+    if (poiInfo.empty() && GetDCQuestSpawnPos(quest, poiInfo, toComplete))
+        return true;
 
-    return true;
+    if (poiInfo.empty())
+        poiInfo = std::move(otherZone);
+
+    return !poiInfo.empty();
 }
 
 namespace

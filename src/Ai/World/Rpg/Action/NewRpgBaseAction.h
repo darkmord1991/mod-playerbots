@@ -44,6 +44,7 @@ protected:
     bool MoveRandomNear(float moveStep = 50.0f, MovementPriority priority = MovementPriority::MOVEMENT_NORMAL, WorldObject* center = nullptr);
 
     /* QUEST RELATED CHECK */
+    bool IsQuestAcceptableFromMenu(uint32 questId, Quest const* quest);
     bool InteractWithNpcOrGameObjectForQuest(ObjectGuid guid);
     bool IsWithinInteractionDist(Object* object);
     uint32 BestRewardIndex(Quest const* quest);
@@ -57,6 +58,10 @@ protected:
 
 protected:
     bool GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector<POIInfo>& poiInfo, bool toComplete = false);
+    // Adds a point of the POI to poiInfo, or to otherZone when it lies in another zone.
+    bool AddQuestPoi(uint32 questId, QuestPOI const& poi, std::vector<POIInfo>& poiInfo, std::vector<POIInfo>& otherZone);
+    // Which quest a full log drops first (the highest): given up, no known point, points on other maps only, distance.
+    float GetQuestPressureRank(Quest const* quest);
     static WorldPosition SelectRandomGrindPos(Player* bot);
     static WorldPosition SelectRandomCampPos(Player* bot);
     bool SelectRandomFlightTaxiNode(uint32& flightMasterEntry, WorldPosition& flightMasterPos, std::vector<uint32>& path);

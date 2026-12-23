@@ -30,6 +30,9 @@ void AutoMaintenanceOnLevelupAction::AutoTeleportForLevel()
     if (botAI->HasGameClientMaster())
         return;
 
+    if (bot->GetTransport())
+        return;
+
     // A bot under level 6 is still in its starting area and has nothing to gain from a hub: a level up there teleports
     // nowhere (a player starting a character saw such bots appear in front of them). From level 6 the teleport never
     // arrives within 150 yards of a real player (RandomTeleport). Playerbots.DCLevelupTeleportGuard, read at each level

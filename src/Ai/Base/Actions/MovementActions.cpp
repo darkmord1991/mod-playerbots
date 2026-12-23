@@ -3182,10 +3182,8 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
                 ++lastFlightIdx;
             PathNodePoint const& arrival = path[lastFlightIdx];
 
-            uint32 fromTaxi = sObjectMgr->GetNearestTaxiNode(
-                cur.point.GetPositionX(), cur.point.GetPositionY(),
-                cur.point.GetPositionZ(), cur.point.GetMapId(),
-                bot->GetTeamId());
+            // The core refuses a flight that does not start at the node of its flight master.
+            uint32 fromTaxi = sObjectMgr->GetNearestTaxiNode(*flightMaster, bot->GetTeamId(true));
             uint32 toTaxi = sObjectMgr->GetNearestTaxiNode(
                 arrival.point.GetPositionX(), arrival.point.GetPositionY(),
                 arrival.point.GetPositionZ(), arrival.point.GetMapId(),
