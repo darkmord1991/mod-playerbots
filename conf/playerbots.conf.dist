@@ -1446,7 +1446,10 @@ Playerbots.DCCallForHelp.FleeNormalAlwaysLevelGap = 8
 #                     real player is in it, or, out of a group, its quest and travel plan picks its next goal when it
 #                     is idle or resting. Never a bot sitting, resting in an inn or a city, away, casting (fishing, a
 #                     craft) or in a capital. One log line an hour counts the bots freed.
-#                     Default: 10 (0 = never)
+#                     It also takes such a bot out of combat (in a queue too) when it had no enemy it can attack for
+#                     one minute: some creatures, such as the rider of a flying mount, hold a bot in combat without
+#                     end. Never a bot with a real player in its group.
+#                     Default: 10 (0 = never, for both)
 Playerbots.DCOrphanGroupReleaseDelay = 300
 Playerbots.DCStrandedMinutes = 10
 

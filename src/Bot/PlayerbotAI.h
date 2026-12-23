@@ -761,7 +761,8 @@ protected:
     uint32 hangingCheckedAt = 0;
     // When DropToFloorIfHanging last saw the bot in a taxi flight (getMSTime, 0: not since TAXI_LANDING_MS).
     uint32 taxiFlightSeenAt = 0;
-    // CheckStranded: where the bot stands still since when (getMSTime, 0: unset), and its last check.
+    // CheckStranded: where the bot stands still since when (getMSTime, 0: unset), and its last check. pausedMs is
+    // the part of that stop the activity throttle paused the bot; seenMs is the last call of CheckStranded.
     struct StrandedTrace
     {
         float x = 0.0f;
@@ -770,6 +771,8 @@ protected:
         uint32 mapId = 0;
         uint32 sinceMs = 0;
         uint32 checkMs = 0;
+        uint32 seenMs = 0;
+        uint32 pausedMs = 0;
     } stranded;
     bool spellInterruptRequested = false;
 };

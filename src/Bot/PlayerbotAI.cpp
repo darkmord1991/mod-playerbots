@@ -741,6 +741,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
         if (!bot->GetTransport() && bot->HasUnitState(UNIT_STATE_IGNORE_PATHFINDING))
             bot->ClearUnitState(UNIT_STATE_IGNORE_PATHFINDING);
+        CatchUpFarFollower(bot);
     }
 
     // Update the bot's group status (moved to helper function)
@@ -2113,7 +2114,125 @@ namespace
 // Playerbots.DCStrandedMinutes: the bots freed since the last hourly log line.
 std::atomic<uint32> strandedLeftGroup{0};
 std::atomic<uint32> strandedNextGoal{0};
+std::atomic<uint32> strandedFromTrip{0};
+std::atomic<uint32> idleCombatEnded{0};
 std::atomic<int64> strandedLogAt{0};
+
+// The kinds of stale moving flags in the hourly line, and the bots cleared since the last line.
+struct StaleMovingKind
+{
+    uint32 mask;
+    char const* name;
+};
+constexpr StaleMovingKind STALE_MOVING_KINDS[] = {
+    {MOVEMENTFLAG_FORWARD | MOVEMENTFLAG_BACKWARD, "forward/backward"},
+    {MOVEMENTFLAG_STRAFE_LEFT | MOVEMENTFLAG_STRAFE_RIGHT, "strafe"},
+    {MOVEMENTFLAG_FALLING | MOVEMENTFLAG_FALLING_FAR, "falling"},
+    {MOVEMENTFLAG_PITCH_UP | MOVEMENTFLAG_PITCH_DOWN, "pitch"},
+    {MOVEMENTFLAG_ASCENDING | MOVEMENTFLAG_DESCENDING, "ascending/descending"},
+    {MOVEMENTFLAG_SPLINE_ELEVATION, "spline elevation"},
+};
+std::atomic<uint32> staleMovingKindCount[std::size(STALE_MOVING_KINDS)] = {};
+std::atomic<uint32> staleMovingFirst{0};
+std::atomic<uint32> staleMovingLater{0};
+std::atomic<uint32> staleFlightFlags{0};
+
+// GO_GRIND, GO_CAMP and TRAVEL_FLIGHT end only at their destination: they have no time limit.
+bool IsTripStatus(NewRpgStatus status)
+{
+    return status == RPG_GO_GRIND || status == RPG_GO_CAMP || status == RPG_TRAVEL_FLIGHT;
+}
+
+// One line for a bot that stands still in a non-idle status: its goal and its last movement, to find the cause.
+// pausedMs: the part of stillMs the activity throttle paused the bot.
+void LogStillBot(PlayerbotAI* botAI, Player* bot, char const* outcome, uint32 stillMs, uint32 pausedMs)
+{
+    NewRpgInfo& info = botAI->rpgInfo;
+    uint32 const now = getMSTime();
+    auto const ageS = [now](uint32 t) { return t ? int64(getMSTimeDiff(t, now) / IN_MILLISECONDS) : int64(-1); };
+
+    WorldPosition goal;
+    std::string extra;
+    if (auto const* d = std::get_if<NewRpgInfo::GoGrind>(&info.data))
+        goal = d->pos;
+    else if (auto const* d = std::get_if<NewRpgInfo::GoCamp>(&info.data))
+        goal = d->pos;
+    else if (auto const* d = std::get_if<NewRpgInfo::TravelFlight>(&info.data))
+    {
+        goal = d->flightMasterPos;
+        extra = Acore::StringFormat(" flight master {} nodes {}->{} landed {}", d->flightMasterEntry,
+                                    d->path.empty() ? 0 : d->path.front(), d->path.empty() ? 0 : d->path.back(),
+                                    d->inFlight);
+    }
+    else if (auto const* d = std::get_if<NewRpgInfo::DoQuest>(&info.data))
+    {
+        goal = d->pos;
+        extra = Acore::StringFormat(" quest {} objective {} pick-up {}", d->questId, d->objectiveIdx, d->pickUp);
+    }
+    else if (auto const* d = std::get_if<NewRpgInfo::DoGather>(&info.data))
+        goal = d->nodePos;
+    else if (auto const* d = std::get_if<NewRpgInfo::WanderNpc>(&info.data))
+        extra = Acore::StringFormat(" npc {}", d->npcOrGo.GetEntry());
+
+    bool const goalHere = goal != WorldPosition() && goal.GetMapId() == bot->GetMapId();
+    float const goalDist = goalHere ? bot->GetExactDist(goal) : -1.0f;
+    AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
+    LastMovement const& lastMove = botAI->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    ObjectGuid const questGiver = botAI->GetAiObjectContext()->GetValue<ObjectGuid>("new rpg quest giver")->Get();
+    float const groundZ = bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+
+    LOG_DEBUG("playerbots",
+              "[Stranded] {} {}: still {} min in {} (status {} min) at ({:.1f},{:.1f},{:.1f}) map {} zone {}; goal "
+              "({:.1f},{:.1f},{:.1f}) map {} {:.0f} yd{}; move-far last {} s, stuck {} s, tries {}, nearest {:.0f} yd; "
+              "last move {} s to ({:.1f},{:.1f},{:.1f}) priority {} hold {}; moving {} spline-done {} motion {} sit {} "
+              "mounted {} resting {} capital {} quest giver {}; flags 0x{:X} water {} ground {:.1f}; paused {} min",
+              bot->GetName(), outcome, stillMs / MINUTE / IN_MILLISECONDS, NewRpgInfo::StatusName(info.GetStatus()),
+              ageS(info.startT) / MINUTE, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+              bot->GetMapId(), bot->GetZoneId(), goal.GetPositionX(), goal.GetPositionY(), goal.GetPositionZ(),
+              goal.GetMapId(), goalDist, extra, ageS(info.moveFarLastMs), ageS(info.stuckTs), info.stuckAttempts,
+              info.nearestMoveFarDis == FLT_MAX ? -1.0f : info.nearestMoveFarDis, ageS(lastMove.msTime),
+              lastMove.lastMoveShort.GetPositionX(), lastMove.lastMoveShort.GetPositionY(),
+              lastMove.lastMoveShort.GetPositionZ(), static_cast<int32>(lastMove.priority), lastMove.IsHoldActive(),
+              bot->isMoving(), bot->movespline->Finalized(),
+              static_cast<int32>(bot->GetMotionMaster()->GetCurrentMovementGeneratorType()), bot->IsSitState(),
+              bot->IsMounted(), bot->HasPlayerFlag(PLAYER_FLAGS_RESTING),
+              zone && (zone->flags & AREA_FLAG_CAPITAL), questGiver ? questGiver.GetEntry() : 0,
+              bot->GetUnitMovementFlags(), bot->IsInWater(), groundZ, pausedMs / MINUTE / IN_MILLISECONDS);
+}
+
+// A bot sends no movement opcodes: a moving flag that no spline clears stays (ClearStaleFall clears only a fall that
+// ended within 2 yd of the ground, out of water), and isMoving() then refuses every rpg action. A bot that stood still
+// with no spline drops its moving flags. Not in a taxi, on a transport or vehicle, rooted, charmed or in a teleport.
+bool ClearStaleMoving(Player* bot, bool logIt)
+{
+    uint32 const flags = bot->GetUnitMovementFlags();
+    uint32 const stale = flags & MOVEMENTFLAG_MASK_MOVING;
+    if (!stale || bot->IsInFlight() || bot->GetTransport() || bot->GetVehicle() || bot->IsBeingTeleported() ||
+        bot->IsRooted() || bot->IsCharmed() || bot->isPossessed() ||
+        (bot->movespline->Initialized() && !bot->movespline->Finalized()))
+        return false;
+
+    for (size_t i = 0; i < std::size(STALE_MOVING_KINDS); ++i)
+        if (stale & STALE_MOVING_KINDS[i].mask)
+            ++staleMovingKindCount[i];
+
+    bot->RemoveUnitMovementFlag(MOVEMENTFLAG_MASK_MOVING);
+    // The clients near it see it stop
+    bot->SendMovementFlagUpdate();
+
+    if (logIt)
+    {
+        float const groundZ = bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        LOG_DEBUG("playerbots",
+                  "Bot {} stood still with stale moving flags 0x{:X} (all 0x{:X}) at ({:.1f},{:.1f},{:.1f}) map {} "
+                  "zone {}: cleared; ground {:.1f}, water {}, motion {}, mounted {}, flying {}, in combat {}",
+                  bot->GetName(), stale, flags, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                  bot->GetMapId(), bot->GetZoneId(), groundZ, bot->IsInWater(),
+                  static_cast<int32>(bot->GetMotionMaster()->GetCurrentMovementGeneratorType()), bot->IsMounted(),
+                  bot->IsFlying(), bot->IsInCombat());
+    }
+    return true;
+}
 
 // Back to the life of a free random bot, as UpdateAIGroupMaster does for a bot out of its group.
 void FreeStrandedBot(PlayerbotAI* botAI, Player* bot)
@@ -2176,9 +2295,136 @@ void StrandedHourlyLine()
 
     uint32 const grouped = strandedLeftGroup.exchange(0);
     uint32 const free = strandedNextGoal.exchange(0);
+    uint32 const fromTrip = strandedFromTrip.exchange(0);
     if (grouped || free)
         LOG_INFO("playerbots", "Stranded bots freed in the last hour: {} ({} out of a group without a player, {} sent "
-                 "to their next goal)", grouped + free, grouped, free);
+                 "to their next goal, {} of them from a trip)", grouped + free, grouped, free, fromTrip);
+
+    uint32 const staleFirst = staleMovingFirst.exchange(0);
+    uint32 const staleLater = staleMovingLater.exchange(0);
+    std::string kinds;
+    for (size_t i = 0; i < std::size(STALE_MOVING_KINDS); ++i)
+        kinds += Acore::StringFormat("{}{} {}", i ? ", " : "", STALE_MOVING_KINDS[i].name,
+                                     staleMovingKindCount[i].exchange(0));
+    if (staleFirst || staleLater)
+        LOG_INFO("playerbots", "Stale moving flags cleared in the last hour: {} ({} at the first check of a stop, {} "
+                 "later in it; {})", staleFirst + staleLater, staleFirst, staleLater, kinds);
+
+    if (uint32 const flight = staleFlightFlags.exchange(0))
+        LOG_INFO("playerbots", "Stale flight flags cleared in the last hour: {}", flight);
+
+    if (uint32 const idle = idleCombatEnded.exchange(0))
+        LOG_INFO("playerbots", "Combats without an enemy to attack ended in the last hour: {}", idle);
+}
+
+// No other system decides for this bot: a random bot, alive, not in a battleground, an arena, a flight, a teleport, a
+// dungeon or a bot dungeon run (DCMythicBots hands its bots back itself).
+bool IsLeftToItself(Player* bot)
+{
+    return sRandomPlayerbotMgr.IsRandomBot(bot) && bot->IsAlive() && !bot->InBattleground() && !bot->InArena() &&
+           !bot->IsInFlight() && !bot->IsBeingTeleported() && !bot->GetMap()->Instanceable() &&
+           !DCBotMythicRun::IsManaged(bot->GetGUID());
+}
+
+// CheckIdleCombat: since when the bot is in combat without an enemy (getMSTime, 0: unset), and its last check. The
+// bot's CustomData holds it. Only the map thread of the bot uses it.
+struct IdleCombatTrace : public DataMap::Base
+{
+    uint32 sinceMs = 0;
+    uint32 checkMs = 0;
+};
+constexpr char const* IDLE_COMBAT_KEY = "idle combat";
+
+// Whether the bot, its pet or its group has an enemy that the bot can attack.
+bool HasCombatEnemy(PlayerbotAI* botAI, Player* bot)
+{
+    if (bot->GetVictim() || bot->GetCombatManager().HasPvPCombat())
+        return true;
+
+    for (Unit const* controlled : bot->m_Controlled)
+        if (AttackersValue::IsPossibleTarget(controlled->GetVictim(), bot))
+            return true;
+
+    return !botAI->GetAiObjectContext()->GetValue<GuidVector>("attackers")->Get().empty();
+}
+
+// The units that hold the bot in combat, for the log: the first three.
+std::string DescribeCombatHolders(Player* bot)
+{
+    constexpr uint32 MAX_NAMED = 3;
+    uint32 named = 0;
+    std::string holders;
+    for (auto const& [guid, ref] : bot->GetCombatManager().GetPvECombatRefs())
+    {
+        if (named == MAX_NAMED)
+            break;
+
+        Unit const* holder = ref->GetOther(bot);
+        Unit const* mount = holder->GetVehicleBase();
+        holders += Acore::StringFormat(
+            "{}{} (entry {}, level {}, {:.0f} yd away, {:.0f} yd higher, flags 0x{:X}, rides {}, has threat {}, in "
+            "sight {})",
+            named ? ", " : "", holder->GetName(), holder->GetEntry(), holder->GetLevel(), bot->GetExactDist(holder),
+            holder->GetPositionZ() - bot->GetPositionZ(), uint32(holder->GetUnitFlags()),
+            mount ? mount->GetEntry() : 0, holder->IsThreatenedBy(bot), bot->IsWithinLOSInMap(holder));
+        ++named;
+    }
+    return holders;
+}
+
+// Combat with a creature has no time limit in the core. A creature that cannot be a target and does not go home, such
+// as the rider of a flying mount, can hold a bot in combat for hours. The bot then has no enemy and does nothing
+// (Hyjal, 2026-12-22). A random bot that has no enemy at each check for a minute leaves combat.
+void CheckIdleCombat(PlayerbotAI* botAI, Player* bot, uint32 now)
+{
+    constexpr uint32 CHECK_MS = 5 * IN_MILLISECONDS;
+    constexpr uint32 BREAK_MS = 15 * IN_MILLISECONDS;  // a longer time between two checks starts a new count
+    constexpr uint32 LIMIT_MS = MINUTE * IN_MILLISECONDS;
+    if (!bot->IsInCombat())
+        return;
+
+    IdleCombatTrace* trace = bot->CustomData.GetDefault<IdleCombatTrace>(IDLE_COMBAT_KEY);
+    if (bot->GetVictim())
+    {
+        trace->sinceMs = 0;
+        return;
+    }
+
+    uint32 const sinceCheckMs = getMSTimeDiff(trace->checkMs, now);
+    if (trace->checkMs && sinceCheckMs < CHECK_MS)
+        return;
+    trace->checkMs = now;
+
+    if (HasCombatEnemy(botAI, bot) || bot->GetVehicle() || bot->IsCharmed() || !IsLeftToItself(bot))
+    {
+        trace->sinceMs = 0;
+        return;
+    }
+
+    if (!trace->sinceMs || sinceCheckMs >= BREAK_MS)
+    {
+        trace->sinceMs = now;
+        return;
+    }
+
+    uint32 const idleMs = getMSTimeDiff(trace->sinceMs, now);
+    if (idleMs < LIMIT_MS)
+        return;
+
+    // A bot with a real player in its group stays in the combat of the group
+    trace->sinceMs = 0;
+    Group const* group = bot->GetGroup();
+    if (group && (group->isBFGroup() || RandomPlayerbotMgr::GroupHasRealPlayer(group)))
+        return;
+
+    LOG_DEBUG("playerbots",
+              "[IdleCombat] {} had no enemy to attack for {} s at map {} zone {} ({:.0f},{:.0f},{:.0f}), leaves combat "
+              "with {}: {}",
+              bot->GetName(), idleMs / IN_MILLISECONDS, bot->GetMapId(), bot->GetZoneId(), bot->GetPositionX(),
+              bot->GetPositionY(), bot->GetPositionZ(), bot->GetCombatManager().GetPvECombatRefs().size(),
+              DescribeCombatHolders(bot));
+    bot->CombatStopWithPets();
+    ++idleCombatEnded;
 }
 }  // namespace
 
@@ -2192,7 +2438,16 @@ void PlayerbotAI::CheckStranded()
     if (!limitMinutes || !bot->IsInWorld())
         return;
 
-    uint32 const now = std::max<uint32>(1, getMSTime());
+    uint32 const now = std::max<uint32>(1, BotUpdateClock::NowMs());
+
+    // The activity throttle (AllowActivity, cached) stops the rpg actions of a lone bot: the time since the last call
+    // is paused time when the bot is paused now. That time does not count against the limit below.
+    bool const paused = !AllowActivity();
+    if (paused && stranded.seenMs)
+        stranded.pausedMs += getMSTimeDiff(stranded.seenMs, now);
+    stranded.seenMs = now;
+    CheckIdleCombat(this, bot, now);
+
     if (stranded.checkMs && getMSTimeDiff(stranded.checkMs, now) < CHECK_MS)
         return;
     stranded.checkMs = now;
@@ -2208,17 +2463,30 @@ void PlayerbotAI::CheckStranded()
         stranded.z = z;
         stranded.mapId = bot->GetMapId();
         stranded.sinceMs = now;
+        stranded.pausedMs = 0;
         return;
     }
 
-    if (getMSTimeDiff(stranded.sinceMs, now) < limitMinutes * MINUTE * IN_MILLISECONDS)
+    uint32 const limitMs = limitMinutes * MINUTE * IN_MILLISECONDS;
+    uint32 const stillMs = getMSTimeDiff(stranded.sinceMs, now);
+
+    // A random bot still for a minute with a moving flag and no spline: the flag is stale (ClearStaleMoving). One log
+    // line at the first check of a stop; the hourly line counts all.
+    constexpr uint32 STALE_MOVING_MS = MINUTE * IN_MILLISECONDS;
+    if (stillMs >= STALE_MOVING_MS && bot->isMoving() && sRandomPlayerbotMgr.IsRandomBot(bot))
+    {
+        bool const firstCheck = stillMs < STALE_MOVING_MS + CHECK_MS;
+        if (ClearStaleMoving(bot, firstCheck))
+            ++(firstCheck ? staleMovingFirst : staleMovingLater);
+    }
+
+    // A paused bot cannot go on with its goal: only its unpaused time decides, at a check while it is unpaused
+    uint32 const activeMs = stillMs > stranded.pausedMs ? stillMs - stranded.pausedMs : 0;
+    if (paused || activeMs < limitMs)
         return;
 
-    // Nothing else decides for it: a random bot, alive, out of combat, a battleground, a queue, a flight, a dungeon or
-    // a bot dungeon run (DCMythicBots hands its bots back itself).
-    if (!sRandomPlayerbotMgr.IsRandomBot(bot) || !bot->IsAlive() || bot->IsInCombat() || bot->InBattleground() ||
-        bot->InArena() || bot->InBattlegroundQueue() || bot->IsInFlight() || bot->IsBeingTeleported() ||
-        bot->GetMap()->Instanceable() || DCBotMythicRun::IsManaged(bot->GetGUID()))
+    // CheckIdleCombat ends a combat without an enemy
+    if (!IsLeftToItself(bot) || bot->IsInCombat() || bot->InBattlegroundQueue())
         return;
 
     Group* group = bot->GetGroup();
@@ -2241,14 +2509,35 @@ void PlayerbotAI::CheckStranded()
         return;
     }
 
+    // A trip has no time limit. A bot that stands still on one gets its next goal, also in an inn or a capital.
+    NewRpgStatus const status = rpgInfo.GetStatus();
+    if (IsTripStatus(status))
+    {
+        if (bot->HasPlayerFlag(PLAYER_FLAGS_AFK) || bot->IsNonMeleeSpellCast(false))
+            return;
+
+        LogStillBot(this, bot, "freed", stillMs, stranded.pausedMs);
+        rpgInfo.ChangeToIdle();
+        stranded.sinceMs = 0;
+        ++strandedNextGoal;
+        ++strandedFromTrip;
+        return;
+    }
+
+    // The other statuses end on a timer of 30 minutes or less. Report a bot still in one after three limits, once.
+    if (status != RPG_IDLE && status != RPG_REST)
+    {
+        uint32 const reportMs = 3 * limitMs;
+        if (stillMs >= reportMs && stillMs < reportMs + CHECK_MS)
+            LogStillBot(this, bot, "kept", stillMs, stranded.pausedMs);
+        return;
+    }
+
     // Out of a group, a stillness it means is never broken: sitting, resting in an inn or a city, away, casting or
     // channelling (fishing, a craft), or in a capital
     AreaTableEntry const* zone = sAreaTableStore.LookupEntry(bot->GetZoneId());
-    bool const wantedStill = bot->IsSitState() || bot->HasPlayerFlag(PLAYER_FLAGS_RESTING) ||
-                             bot->HasPlayerFlag(PLAYER_FLAGS_AFK) || bot->IsNonMeleeSpellCast(false) ||
-                             (zone && (zone->flags & AREA_FLAG_CAPITAL));
-    NewRpgStatus const status = rpgInfo.GetStatus();
-    if (wantedStill || (status != RPG_IDLE && status != RPG_REST))
+    if (bot->IsSitState() || bot->HasPlayerFlag(PLAYER_FLAGS_RESTING) || bot->HasPlayerFlag(PLAYER_FLAGS_AFK) ||
+        bot->IsNonMeleeSpellCast(false) || (zone && (zone->flags & AREA_FLAG_CAPITAL)))
         return;
 
     // Its quest and travel plan picks its next goal; its strategies, its mount and the rest stay as they are
@@ -2275,12 +2564,16 @@ void PlayerbotAI::DropToFloorIfHanging()
         bot->HasUnitMovementFlag(MOVEMENTFLAG_HOVER))
         return;
 
-    // It kept the flight's flying or gravity flag: it floated over the flight master
-    if (bot->HasUnitMovementFlag(MOVEMENTFLAG_FLYING) || bot->HasUnitMovementFlag(MOVEMENTFLAG_DISABLE_GRAVITY))
+    // It kept the flight's flying or gravity flag: it floats over the flight master. For a player SetDisableGravity
+    // only asks the client, and a bot never answers: the flags go here, as in CheckMountStateAction.
+    if (bot->HasUnitMovementFlag(MOVEMENTFLAG_FLYING | MOVEMENTFLAG_DISABLE_GRAVITY))
     {
         bot->SetDisableGravity(false);
-        bot->RemoveUnitMovementFlag(MOVEMENTFLAG_FLYING);
+        bot->RemoveUnitMovementFlag(MOVEMENTFLAG_FLYING | MOVEMENTFLAG_DISABLE_GRAVITY | MOVEMENTFLAG_CAN_FLY);
+        if (!bot->IsRooted())
+            bot->SendMovementFlagUpdate();
         bot->GetMotionMaster()->MoveFall();
+        ++staleFlightFlags;
         return;
     }
 
@@ -2288,7 +2581,12 @@ void PlayerbotAI::DropToFloorIfHanging()
     // is the first one under its feet, so a tower's platform and never the ground under the tower); with a floor found,
     // no water under the bot, and 1.5 to 8 yards up (0.5 to 8 after a flight)
     bool const afterTaxi = taxiFlightSeenAt != 0;
-    if (bot->IsFalling() || bot->isMoving() || (!afterTaxi && !bot->IsOutdoors()))
+    if (bot->IsFalling() || bot->isMoving())
+        return;
+
+    // A stop in the middle of a way can leave the floor of the last few yards (Map::PlayerRelocation).
+    bot->UpdatePositionData();
+    if (!afterTaxi && !bot->IsOutdoors())
         return;
 
     float const floorZ = bot->GetFloorZ();
@@ -2304,6 +2602,7 @@ void PlayerbotAI::DropToFloorIfHanging()
     {
         LogDropNearLift(bot, aiObjectContext->GetValue<LastMovement&>("last movement")->Get(), floorZ);
         bot->GetMotionMaster()->MoveFall();
+    }
 }
 
 void PlayerbotAI::ReInitCurrentEngine()
