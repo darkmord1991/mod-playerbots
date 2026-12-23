@@ -5,6 +5,7 @@
  */
 
 #include "EnemyPlayerValue.h"
+#include "AttackersValue.h"
 #include "CombatManager.h"
 #include "DCHinterlandTactics.h"  // DarkChaos
 #include "Playerbots.h"
@@ -66,7 +67,7 @@ Unit* EnemyPlayerValue::Calculate()
             continue;
         if (pTarget == pVictim || !pTarget->IsPlayer() ||
             !(bot->InBattleground() ? bot->CanSeeOrDetect(pTarget) : pTarget->CanSeeOrDetect(bot)) ||
-            !bot->IsWithinDist(pTarget, VISIBILITY_DISTANCE_NORMAL))
+            !bot->IsWithinDist(pTarget, VISIBILITY_DISTANCE_NORMAL) || !AttackersValue::IsAllowedByCore(pTarget, bot))
             continue;
 
         if ((bot->GetTeamId() == TEAM_HORDE && pTarget->HasAura(23333)) ||
@@ -151,7 +152,8 @@ Unit* EnemyPlayerValue::Calculate()
                     if (!IsUnavailableCombatTarget(bot, pAttacker) && pAttacker->IsPlayer() &&
                         bot->IsWithinDist(pAttacker, maxAggroDistance * 2.0f) && bot->IsWithinLOSInMap(pAttacker) &&
                         pAttacker != pVictim &&
-                        (bot->InBattleground() ? bot->CanSeeOrDetect(pAttacker) : pAttacker->CanSeeOrDetect(bot)))
+                        (bot->InBattleground() ? bot->CanSeeOrDetect(pAttacker) : pAttacker->CanSeeOrDetect(bot)) &&
+                        AttackersValue::IsAllowedByCore(pAttacker, bot))
                         return pAttacker;
             }
         }

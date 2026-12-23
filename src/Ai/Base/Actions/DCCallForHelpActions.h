@@ -53,7 +53,9 @@ public:
 };
 
 // Stops fighting and runs from the creature until it gives up the chase (it leashes once the bot is far enough from
-// its home).
+// its home). If no flee move is possible, the bot fights on and tries to flee again after a pause. After a few failed
+// flees in a row from one creature, the pause is longer. The pause is also longer if the bot runs, but stays in one
+// place. Without this rule, a closed room and a creature that shoots but does not follow can hold a bot for hours.
 class DCFleeHopelessAttackerAction : public MovementAction
 {
 public:
@@ -61,6 +63,17 @@ public:
 
     bool Execute(Event event) override;
     bool isUseful() override;
+
+private:
+    // Records the run, and returns true if the bot stays near one point for too long.
+    bool IsFleeStalled(uint32 now);
+
+    ObjectGuid _fleeFailedFrom;  // the creature of the last flee that failed
+    uint32 _fleeFailedMs = 0;    // the time of the last flee that failed, 0 if there is none
+    uint8 _fleeFailures = 0;     // the failed flees in a row from _fleeFailedFrom
+    Position _runAnchor;         // the bot must get away from this point
+    uint32 _runAnchorMs = 0;     // the time when the bot was there
+    uint32 _runLastMs = 0;       // the time of the last flee, 0 if there is none
 };
 
 class DCHelpNearbyBotAction : public AttackAction

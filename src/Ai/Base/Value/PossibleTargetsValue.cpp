@@ -72,6 +72,12 @@ bool PossibleTargetsValue::AcceptUnit(Unit* unit)
         if (bot->duel && bot->duel->Opponent == unit)
             return true;
 
+        // DarkChaos: outside battlegrounds, a bot does not start a fight with another bot, else the PvP flag goes
+        // from bot to bot. A fight that the other bot starts passes the checks above.
+        WorldSession const* session = unit->ToPlayer()->GetSession();
+        if (session && session->IsBot() && !bot->InBattlefield() && botAI->rpgInfo.GetStatus() != RPG_OUTDOOR_PVP)
+            return false;
+
         // Capital cities - no restrictions
         uint32 zoneId = bot->GetZoneId();
         bool inCapitalCity = (zoneId == AREA_STORMWIND_CITY ||

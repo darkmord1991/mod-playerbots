@@ -129,6 +129,19 @@ bool AttackersValue::hasRealThreat(Unit* attacker)
            !attacker->IsFriendlyTo(bot);
 }
 
+// The PvP-prohibited zone and area lists in the conf do not cover every place where the core refuses a player
+// target (sanctuary areas such as Moonglade, Azshara Crater or the Isle of Giants, among others). A flagged enemy
+// there was picked, refused at AttackAction and picked again. Asking the core keeps every one of its rules.
+// A duel opponent is left to the duel. Ported from SquidBots 4e575f7e.
+bool AttackersValue::IsAllowedByCore(Unit* target, Player* bot)
+{
+    if (!target->IsControlledByPlayer() || bot->InBattleground() || bot->InArena() ||
+        (bot->duel && bot->duel->Opponent == target->GetCharmerOrOwnerPlayerOrPlayerItself()))
+        return true;
+
+    return bot->IsValidAttackTarget(target);
+}
+
 bool AttackersValue::IsPossibleTarget(Unit* attacker, Player* bot, float /*range*/)
 {
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
@@ -200,6 +213,10 @@ bool AttackersValue::IsPossibleTarget(Unit* attacker, Player* bot, float /*range
     // Unflagged player check
     if (attacker->IsPlayer() && !attacker->IsPvP() && !attacker->IsFFAPvP() &&
         (!bot->duel || bot->duel->Opponent != attacker))
+        return false;
+
+    // A player, or a player's pet, that the core does not let the bot attack
+    if (!IsAllowedByCore(attacker, bot))
         return false;
 
     // Creature-specific checks
