@@ -262,7 +262,8 @@ namespace
     // World thread only.
     std::vector<RunSpec> sTemplates;
     bool sTemplatesBuilt = false;
-    std::optional<bool> sAutoOverride;
+    std::optional<bool> sAutoOverride;  // until the next config reload
+    std::vector<Member> sSendHome;      // members that were between two maps when their run ended
     std::string sLastAutoNote;
     uint32 sAutoIntervalMs = 120 * IN_MILLISECONDS;
 
@@ -397,6 +398,7 @@ namespace
             PARTY_SIZE + 1, 40);
 
         sTemplatesBuilt = false;
+        sAutoOverride.reset();
         sAutoIntervalMs = cfg.autoIntervalSeconds * IN_MILLISECONDS;
 
         std::lock_guard<std::recursive_mutex> lock(sMutex);
@@ -993,6 +995,29 @@ namespace
 
     // ---- Run lifecycle ------------------------------------------------------------------------
 
+    void SendHome(Player* bot, Member const& member)
+    {
+        if (bot->GetMapId() != member.origin.GetMapId() || (bot->FindMap() && bot->FindMap()->Instanceable()))
+            bot->TeleportTo(member.origin);
+    }
+
+    // A member that could not be sent home at teardown goes once it has arrived, unless a new run took it.
+    void SendHomeArrived()
+    {
+        std::erase_if(sSendHome, [](Member const& member)
+        {
+            Player* bot = ObjectAccessor::FindConnectedPlayer(member.guid);
+            if (!bot || DCBotMythicRun::IsManaged(member.guid))
+                return true;
+
+            if (bot->IsBeingTeleported())
+                return false;
+
+            SendHome(bot, member);
+            return true;
+        });
+    }
+
     // Removes the run from the registry, stops its clear, disbands its group and sends every bot
     // back to where it was recruited. A keystone run must already be over.
     void TearDown(uint32 runId, std::string const& reason, bool cleared)
@@ -1067,11 +1092,10 @@ namespace
                 bot->SpawnCorpseBones();
             }
 
-            if (!bot->IsBeingTeleported() && (bot->GetMapId() != member.origin.GetMapId()
-                || (bot->FindMap() && bot->FindMap()->Instanceable())))
-            {
-                bot->TeleportTo(member.origin);
-            }
+            if (bot->IsBeingTeleported())
+                sSendHome.push_back(member);
+            else
+                SendHome(bot, member);
         }
 
         std::string const bossesLeft =
@@ -2102,6 +2126,8 @@ namespace
 
                 for (uint32 id : runIds)
                     AdvanceRun(id, elapsed);
+
+                SendHomeArrived();
             }
 
             if (_autoTimer >= sAutoIntervalMs)
