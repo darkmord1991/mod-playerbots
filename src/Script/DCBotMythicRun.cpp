@@ -89,6 +89,7 @@ namespace DCBotRunEngine
 namespace
 {
     using DCBotMythicRun::Config;
+    using DCBotMythicRun::KeystoneChoice;
 
     constexpr uint32 TICK_MS = 1000;
     constexpr uint32 COUNTDOWN_TIMEOUT_MS = 60 * IN_MILLISECONDS;
@@ -98,6 +99,8 @@ namespace
     // get to resurrect first), and a cleared dungeon is kept this long for looting before teardown.
     constexpr uint32 REVIVE_CALM_MS = 10 * IN_MILLISECONDS;
     constexpr uint32 CLEARED_GRACE_MS = 30 * IN_MILLISECONDS;
+    // A Mythic+ run completes on its last boss (or forces) kill; a finished clear this long after it never will.
+    constexpr uint32 KEYSTONE_FINISHED_GRACE_MS = 60 * IN_MILLISECONDS;
     // Without progress for this long (and nobody fighting), members that fell behind are brought
     // to the tank, again every interval. mod-dungeon-clear recovers stragglers itself after 60 s.
     constexpr uint32 REGROUP_AFTER_MS = 30 * IN_MILLISECONDS;
@@ -112,6 +115,7 @@ namespace
     constexpr uint32 PARTY_SIZE = 5;
     constexpr uint32 LEVEL_SLOTS = 256;
     constexpr uint32 MIN_AUTO_INTERVAL_SECONDS = 10;
+    constexpr uint32 MIN_KEYSTONE_LEVEL = 2;
 
     enum class Phase : uint8
     {
@@ -311,6 +315,32 @@ namespace
         return out;
     }
 
+    // "2, 5:20, 10:5" -> keystone levels with their pick weights; a level without one takes `weight`.
+    std::vector<KeystoneChoice> ParseKeystoneLevels(std::string const& list, uint32 weight, uint32 maxLevel)
+    {
+        std::vector<KeystoneChoice> out;
+        for (std::string const& token : ParseTokens(list))
+        {
+            size_t const colon = token.find(':');
+            Optional<uint32> const level = Acore::StringTo<uint32>(token.substr(0, colon));
+            Optional<uint32> const levelWeight = colon == std::string::npos ? Optional<uint32>(weight) :
+                Acore::StringTo<uint32>(token.substr(colon + 1));
+            if (!level || !levelWeight || *level < MIN_KEYSTONE_LEVEL || *level > maxLevel)
+            {
+                LOG_WARN("playerbots.mplus", "Playerbots.DCMythicBots.AutoKeystoneLevels: \"{}\" is not a keystone "
+                    "level from {} to {} (MaxKeystoneLevel) with an optional weight, skipped.", token,
+                    MIN_KEYSTONE_LEVEL, maxLevel);
+                continue;
+            }
+
+            bool const listed = std::any_of(out.begin(), out.end(),
+                [&level](KeystoneChoice const& choice) { return choice.level == *level; });
+            if (!listed)
+                out.push_back({ static_cast<uint8>(*level), *levelWeight });
+        }
+        return out;
+    }
+
     void LoadConfig()
     {
         Config cfg;
@@ -357,8 +387,10 @@ namespace
         cfg.heroicWeight = sConfigMgr->GetOption<uint32>("Playerbots.DCMythicBots.AutoHeroicWeight", 60);
         cfg.mythicWeight = sConfigMgr->GetOption<uint32>("Playerbots.DCMythicBots.AutoMythicWeight", 40);
         cfg.keystoneWeight = sConfigMgr->GetOption<uint32>("Playerbots.DCMythicBots.AutoKeystoneWeight", 0);
-        cfg.autoKeystoneLevel = std::max<uint32>(2,
-            sConfigMgr->GetOption<uint32>("Playerbots.DCMythicBots.AutoKeystoneLevel", 2));
+        cfg.autoKeystoneLevels = ParseKeystoneLevels(
+            sConfigMgr->GetOption<std::string>("Playerbots.DCMythicBots.AutoKeystoneLevels", "2"), cfg.keystoneWeight,
+            cfg.maxKeystoneLevel);
+        cfg.keystoneBotLevelStep = sConfigMgr->GetOption<uint32>("Playerbots.DCMythicBots.KeystoneBotLevelStep", 0);
         cfg.autoRaids = sConfigMgr->GetOption<bool>("Playerbots.DCMythicBots.AutoRaids", false);
         cfg.raidWeight = sConfigMgr->GetOption<uint32>("Playerbots.DCMythicBots.AutoRaidWeight", 20);
         cfg.raidSize = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("Playerbots.DCMythicBots.AutoRaidSize", 10),
@@ -548,6 +580,17 @@ namespace
         return it != sources.accessLevels.end() ? it->second : 0;
     }
 
+    // Higher keys take higher-level bots, so the bots get far enough into them to test them.
+    void ShiftBandForKeystone(Config const& cfg, RunSpec& spec)
+    {
+        if (spec.keystoneLevel <= MIN_KEYSTONE_LEVEL || !cfg.keystoneBotLevelStep)
+            return;
+
+        uint32 const shift = (spec.keystoneLevel - MIN_KEYSTONE_LEVEL) * cfg.keystoneBotLevelStep;
+        spec.minLevel = std::min(spec.minLevel + shift, LEVEL_SLOTS - 1);
+        spec.maxLevel = std::min(spec.maxLevel + shift, LEVEL_SLOTS - 1);
+    }
+
     void AddTemplate(std::vector<RunSpec>& out, Config const& cfg, TemplateSources const& sources,
         DCBotRunEngine::Dungeon const& dungeon, Difficulty difficulty, uint8 keystoneLevel, uint32 contentLevel)
     {
@@ -571,6 +614,7 @@ namespace
         uint32 const below = contentLevel > cfg.levelBelow ? contentLevel - cfg.levelBelow : 1;
         spec.minLevel = std::max(below, floor);
         spec.maxLevel = std::min(std::max(contentLevel, floor) + cfg.levelAbove, LEVEL_SLOTS - 1);
+        ShiftBandForKeystone(cfg, spec);
         if (spec.minLevel > spec.maxLevel)
             return;
 
@@ -677,9 +721,9 @@ namespace
 
                 AddTemplate(sTemplates, cfg, sources, dungeon, DUNGEON_DIFFICULTY_EPIC, 0, mythicLevel);
                 if (sources.keystoneMaps.count(dungeon.mapId))
-                    AddTemplate(sTemplates, cfg, sources, dungeon, DUNGEON_DIFFICULTY_EPIC,
-                        static_cast<uint8>(std::min<uint32>(cfg.autoKeystoneLevel, cfg.maxKeystoneLevel)),
-                        mythicLevel);
+                    for (KeystoneChoice const& choice : cfg.autoKeystoneLevels)
+                        AddTemplate(sTemplates, cfg, sources, dungeon, DUNGEON_DIFFICULTY_EPIC, choice.level,
+                            mythicLevel);
             }
         }
 
@@ -698,7 +742,13 @@ namespace
     uint32 WeightOf(Config const& cfg, RunSpec const& spec)
     {
         if (spec.keystoneLevel)
-            return cfg.keystoneWeight;
+        {
+            for (KeystoneChoice const& choice : cfg.autoKeystoneLevels)
+                if (choice.level == spec.keystoneLevel)
+                    return choice.weight;
+
+            return 0;
+        }
         if (spec.raid)
             return cfg.autoRaids ? cfg.raidWeight : 0;
 
@@ -753,13 +803,13 @@ namespace
         return reset - GameTime::GetGameTime().count() < time_t(limitMinutes) * MINUTE;
     }
 
-    // A start command's dungeon: a catalogue token or a map id, at a difficulty.
-    RunSpec const* FindTemplate(Config const& cfg, std::string const& which, Difficulty difficulty, bool keystone)
+    // A start command's dungeon: a catalogue token or a map id, at a difficulty, without a keystone.
+    RunSpec const* FindTemplate(Config const& cfg, std::string const& which, Difficulty difficulty)
     {
         std::string const key = Lowered(which);
         for (RunSpec const& spec : Templates(cfg))
         {
-            if ((spec.keystoneLevel != 0) != keystone || spec.difficulty != difficulty)
+            if (spec.keystoneLevel || spec.difficulty != difficulty)
                 continue;
 
             if (Lowered(spec.token) == key || std::to_string(spec.mapId) == key)
@@ -1468,6 +1518,16 @@ namespace
             run.clearedMs += elapsedMs;
             if (run.clearedMs >= CLEARED_GRACE_MS)
                 return "the dungeon is cleared";
+        }
+
+        // A keystone run ends with its Mythic+ run. When the clear is done but the keystone still waits for a boss its
+        // objectives name and the dungeon never spawned, end it now instead of sitting out the no-progress limit.
+        if (run.spec.keystoneLevel && run.clearFinished)
+        {
+            run.clearedMs += elapsedMs;
+            if (run.clearedMs >= KEYSTONE_FINISHED_GRACE_MS)
+                return Acore::StringFormat("the clear finished but the keystone run did not complete (bosses left {})",
+                    run.bossesRemaining);
         }
 
         // A keystone run led by "dc mythic" keeps its own death rules.
@@ -2202,9 +2262,8 @@ namespace DCBotMythicRun
         bool const clear = ClearEngine(cfg) != nullptr;
         if (clear)
         {
-            RunSpec const* found = FindTemplate(cfg, std::to_string(mapId), DUNGEON_DIFFICULTY_EPIC, true);
-            if (!found)
-                found = FindTemplate(cfg, std::to_string(mapId), DUNGEON_DIFFICULTY_EPIC, false);
+            // The keystone templates are this one at a fixed level; the band follows the level asked for.
+            RunSpec const* found = FindTemplate(cfg, std::to_string(mapId), DUNGEON_DIFFICULTY_EPIC);
             if (!found)
             {
                 handler->PSendSysMessage("Map {} has no Mythic mode a bot run can take (dc_dungeon_mythic_profile, "
@@ -2214,6 +2273,7 @@ namespace DCBotMythicRun
 
             spec = *found;
             spec.keystoneLevel = static_cast<uint8>(keystoneLevel);
+            ShiftBandForKeystone(cfg, spec);
         }
         else
         {
@@ -2279,7 +2339,7 @@ namespace DCBotMythicRun
                 return true;
             }
 
-            RunSpec const* found = FindTemplate(cfg, which, difficulty, false);
+            RunSpec const* found = FindTemplate(cfg, which, difficulty);
             if (!found)
             {
                 handler->PSendSysMessage("No {} bot run for '{}'. Tokens and map ids come from mod-dungeon-clear's "
@@ -2405,8 +2465,15 @@ namespace DCBotMythicRun
             AutoRunsOn(cfg) ? "on" : "off", cfg.autoIntervalSeconds, active, cfg.maxConcurrentRuns,
             ClearEngine(cfg) ? "leading" : "unavailable");
         handler->PSendSysMessage("Templates: {} normal, {} heroic, {} mythic, {} keystone, {} raid "
-            "(weights {}/{}/{}/{}/{}).", byMode[0], byMode[1], byMode[2], byMode[3], byMode[4], cfg.normalWeight,
-            cfg.heroicWeight, cfg.mythicWeight, cfg.keystoneWeight, cfg.autoRaids ? cfg.raidWeight : 0);
+            "(weights {}/{}/{}/-/{}).", byMode[0], byMode[1], byMode[2], byMode[3], byMode[4], cfg.normalWeight,
+            cfg.heroicWeight, cfg.mythicWeight, cfg.autoRaids ? cfg.raidWeight : 0);
+
+        std::string keystones;
+        for (KeystoneChoice const& choice : cfg.autoKeystoneLevels)
+            keystones += Acore::StringFormat("{}+{} ({})", keystones.empty() ? "" : ", ", uint32(choice.level),
+                choice.weight);
+        handler->PSendSysMessage("Keystone levels: {}; bot levels +{} per keystone level above +{}.",
+            keystones.empty() ? "none" : keystones, cfg.keystoneBotLevelStep, MIN_KEYSTONE_LEVEL);
         handler->PSendSysMessage("Since start: {} runs started, {} cleared, {} ended.", totals.started, totals.cleared,
             totals.ended);
         if (!sLastAutoNote.empty())

@@ -40,6 +40,13 @@ class Map;
 
 namespace DCBotMythicRun
 {
+    // An automatic keystone level and how often it is picked, like the other Auto*Weight keys.
+    struct KeystoneChoice
+    {
+        uint8 level = 2;
+        uint32 weight = 0;
+    };
+
     struct Config
     {
         bool enabled = true;
@@ -92,7 +99,9 @@ namespace DCBotMythicRun
         uint32 mythicWeight = 40;
         // Automatic keystone runs pay out and enter the leaderboards like a player's.
         uint32 keystoneWeight = 0;
-        uint32 autoKeystoneLevel = 2;
+        std::vector<KeystoneChoice> autoKeystoneLevels = { { 2, 0 } };
+        // Each keystone level above +2 moves a keystone run's bot level band up this far.
+        uint32 keystoneBotLevelStep = 0;
         bool autoRaids = false;
         uint32 raidWeight = 20;
         uint32 raidSize = 10;
