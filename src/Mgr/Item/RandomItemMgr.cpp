@@ -1078,6 +1078,21 @@ bool RandomItemMgr::CanEquipArmor(ItemTemplate const* proto, uint8 clazz, uint32
         proto->SubClass == ITEM_SUBCLASS_ARMOR_SHIELD)
         return true;
 
+    // A relic's bonus is an equip spell, not a stat
+    switch (proto->SubClass)
+    {
+        case ITEM_SUBCLASS_ARMOR_LIBRAM:
+            return clazz == CLASS_PALADIN;
+        case ITEM_SUBCLASS_ARMOR_IDOL:
+            return clazz == CLASS_DRUID;
+        case ITEM_SUBCLASS_ARMOR_TOTEM:
+            return clazz == CLASS_SHAMAN;
+        case ITEM_SUBCLASS_ARMOR_SIGIL:
+            return clazz == CLASS_DEATH_KNIGHT;
+        default:
+            break;
+    }
+
     uint32 const requiredSubClass = [&]() -> uint32
     {
         if (clazz == CLASS_WARRIOR || clazz == CLASS_PALADIN)
@@ -1089,8 +1104,9 @@ bool RandomItemMgr::CanEquipArmor(ItemTemplate const* proto, uint8 clazz, uint32
         return ITEM_SUBCLASS_ARMOR_CLOTH; // mage/warlock/priest
     }();
 
-    // skip armor of wrong subclass (cloaks are exempt)
-    if (proto->InventoryType != INVTYPE_CLOAK && proto->SubClass != requiredSubClass)
+    // skip armor of wrong subclass (cloaks, jewelry and held off-hands have none)
+    bool const isMisc = proto->SubClass == ITEM_SUBCLASS_ARMOR_MISC;
+    if (proto->InventoryType != INVTYPE_CLOAK && !isMisc && proto->SubClass != requiredSubClass)
         return false;
 
     // skip stats calculation for poor/normal quality items (grey/white)
@@ -1109,6 +1125,10 @@ bool RandomItemMgr::CanEquipArmor(ItemTemplate const* proto, uint8 clazz, uint32
 
         AddItemStats(proto->ItemStat[j].ItemStatType, sp, ap, tank);
     }
+
+    // The template of a random-suffix item has no stats, nor has a trinket that only casts: the item score decides
+    if (!sp && !ap && !tank && (isMisc || proto->RandomProperty || proto->RandomSuffix))
+        return true;
 
     return CanUseItemStats(clazz, sp, ap, tank);
 }
