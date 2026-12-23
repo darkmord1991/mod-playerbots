@@ -94,8 +94,23 @@ static bool BotInArenaTeam(Player* bot)
     return false;
 }
 
+// The core deals fall damage from 13.48 yards.
+constexpr float SAFE_DISMOUNT_HEIGHT = 13.0f;
+
+// A level move dismounts the bot. This finds the ground in the same way as CheckMountStateAction::CompleteDismount.
+static bool WouldFallOnDismount(Player* bot)
+{
+    if (!bot->IsMounted())
+        return false;
+
+    float groundZ = bot->GetPositionZ();
+    bot->UpdateAllowedPositionZ(bot->GetPositionX(), bot->GetPositionY(), groundZ);
+    return bot->GetPositionZ() - groundZ > SAFE_DISMOUNT_HEIGHT;
+}
+
 // Checks if a bot is currently in a safe state to perform a level reset (alive, not in combat, not
-// in a battleground/arena/dungeon queue or flight, and grouped only with other bots).
+// in a battleground/arena/dungeon queue or flight, not mounted high above the ground, and grouped
+// only with other bots).
 static bool IsBotSafeForLevelReset(Player* bot)
 {
     if (!bot || !bot->GetSession() || bot->GetSession()->IsLoggingOut() || bot->IsDuringRemoveFromWorld())
@@ -143,7 +158,7 @@ static bool IsBotSafeForLevelReset(Player* bot)
         if (sPlayerbotAIConfig.DCOrphanGroupReleaseDelay && sRandomPlayerbotMgr.IsOrphanGroup(group))
             return false;
     }
-    return true;
+    return !WouldFallOnDismount(bot);
 }
 
 // =============================================================================
@@ -340,9 +355,6 @@ void RandomBotLevelMgr::AdjustBotToRange(Player* bot, int targetRangeIndex, Team
     std::vector<LevelBracketConfig> const& factionRanges = GetFactionRanges(team);
     if (static_cast<size_t>(targetRangeIndex) >= factionRanges.size())
         return;
-
-    if (bot->IsMounted())
-        bot->Dismount();
 
     uint8 botOriginalLevel = bot->GetLevel();
     uint8 newLevel = 0;
@@ -881,10 +893,6 @@ void RandomBotLevelMgr::ResetBot(Player* player, uint8 currentLevel)
     if (player->getClass() == CLASS_DEATH_KNIGHT && levelToResetTo < dkMinLevel)
         levelToResetTo = dkMinLevel;
 
-    // Dismount before randomization to prevent a wrong mount at the new level.
-    if (player->IsMounted())
-        player->Dismount();
-
     PlayerbotFactory newFactory(player, levelToResetTo);
     newFactory.Randomize(false);
     TeleportRerolledLowLevelBot(player);
@@ -904,10 +912,6 @@ void RandomBotLevelMgr::SkipBotLevel(Player* player, uint8 currentLevel)
     uint8 dkMinLevel = static_cast<uint8>(BotStartLocations::GetDeathKnightLevelFloor(player));
     if (player->getClass() == CLASS_DEATH_KNIGHT && levelToSkipTo < dkMinLevel)
         levelToSkipTo = dkMinLevel;
-
-    // Dismount before randomization to prevent a wrong mount at the new level.
-    if (player->IsMounted())
-        player->Dismount();
 
     PlayerbotFactory newFactory(player, levelToSkipTo);
     newFactory.Randomize(false);

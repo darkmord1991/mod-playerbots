@@ -125,6 +125,7 @@ namespace
 {
 // Highest level a PremadeSpecLink talent template is configured for.
 constexpr int MAX_TALENT_TEMPLATE_LEVEL = 80;
+constexpr uint32 MIN_GEARED_LEVEL = 5;  // InitEquipment gives the start outfit below this level
 
 constexpr uint32 SPELL_DRUID_THICK_HIDE = 16931;
 constexpr uint32 SPELL_OWLKIN_FRENZY = 48393;
@@ -938,7 +939,19 @@ uint8 PlayerbotFactory::GetPreferredArmorType(uint8 cls)
 
 void PlayerbotFactory::Prepare()
 {
-    if (bot->isDead())
+    if (bot->IsMounted())
+    {
+        bot->Dismount();
+        // The fall can kill the bot. Its death also stops the fall, so start the fall again.
+        if (!bot->IsAlive())
+        {
+            bot->ResurrectPlayer(1.0f, false);
+            bot->GetMotionMaster()->MoveFall();
+        }
+    }
+
+    // A dead bot cannot equip items. isDead() is false for a bot that died in this tick.
+    if (!bot->IsAlive())
         bot->ResurrectPlayer(1.0f, false);
 
     bot->CombatStop(true);
@@ -1320,6 +1333,13 @@ uint32 PlayerbotFactory::CountStaleEquipment() const
     return stale;
 }
 
+// DarkChaos: below MIN_GEARED_LEVEL a bot wears its start outfit, which can miss these slots.
+bool PlayerbotFactory::IsUndressed() const
+{
+    return bot->GetLevel() >= MIN_GEARED_LEVEL && !bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_CHEST) &&
+           !bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_LEGS);
+}
+
 // DarkChaos: a random bot keeps whatever it wears until it levels up. With EquipAndSpecPersistence the periodic
 // Randomize(true) skips InitEquipment, and AutoUpgradeEquip runs only on SMSG_LEVELUP_INFO, which takes 25-40 h
 // per level above 110. Bots that reached their level without a full re-gear wore level-40 gear at 157 (11-13).
@@ -1327,8 +1347,21 @@ uint32 PlayerbotFactory::CountStaleEquipment() const
 // (the level-80 Emberwood blues around level 100) stays on.
 void PlayerbotFactory::RefreshStaleEquipment()
 {
+    if (!sRandomPlayerbotMgr.IsRandomBot(bot))
+        return;
+
+    // The stale check counts worn items only, so it does not see a bot that lost its gear.
+    if (IsUndressed())
+    {
+        InitEquipment(true);
+        if (!IsUndressed())
+            LOG_INFO("playerbots", "Bot {} <{}> level {}: had no chest and no leg armor, got new gear",
+                bot->GetGUID().ToString().c_str(), bot->GetName(), bot->GetLevel());
+        return;
+    }
+
     uint32 const minLevel = sPlayerbotAIConfig.DCStaleGearMinLevel;
-    if (!minLevel || bot->GetLevel() < minLevel || !sRandomPlayerbotMgr.IsRandomBot(bot))
+    if (!minLevel || bot->GetLevel() < minLevel)
         return;
 
     uint32 const staleBefore = CountStaleEquipment();
@@ -2681,7 +2714,7 @@ void Shuffle(std::vector<uint32>& items)
 
 void PlayerbotFactory::InitEquipment(bool incremental, bool second_chance)
 {
-    if (level < 5)
+    if (level < MIN_GEARED_LEVEL)
     {
         // original items
         if (CharStartOutfitEntry const* oEntry = GetCharStartOutfitEntry(bot->getRace(), bot->getClass(), bot->getGender()))
