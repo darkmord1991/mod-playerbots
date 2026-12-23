@@ -138,6 +138,8 @@ protected:
     const float questObjectSearchRadius = 40.0f;
     const uint32 questObjectSearchGap = 2 * IN_MILLISECONDS;
     const uint32 questObjectReachTime = 30 * IN_MILLISECONDS;
+    // Two calls further apart than this had a fight, a rest or another action between them.
+    const uint32 questObjectPause = 5 * IN_MILLISECONDS;
     // How long after a use (or after the end of its spell's cast) the bot waits for the objective's credit.
     const uint32 questObjectCreditWait = 3 * IN_MILLISECONDS;
     // How far from the object the bot stops to use it, and how far from a POI point an object spawn may stand to

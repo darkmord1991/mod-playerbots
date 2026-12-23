@@ -81,6 +81,10 @@ std::vector<QuestTrigger> const& GetQuestTriggers(uint32 questId);
 // Empty when nothing there does, the item is no quest's objective, or the map is not indexed.
 std::vector<WorldPosition> GetItemSourcePositions(uint32 itemId, uint32 mapId, uint32 phaseMask);
 
+// The gathering profession (skinning, mining or herbalism) that is the only source of a quest item: leather, ore or
+// herbs that no creature carries in its ordinary loot. 0 for any other item, or when Init() never ran.
+uint32 GetGatheringSkill(uint32 itemId);
+
 // (map, quest) of every quest the index found unplayable, for the quest stats dump.
 std::vector<std::pair<uint32, uint32>> GetUnplayable();
 }  // namespace DCQuestSpawnIndex

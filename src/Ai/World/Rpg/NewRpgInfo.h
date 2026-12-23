@@ -70,12 +70,15 @@ struct NewRpgInfo
         // for one, one it could not reach, and the objectives (one bit each) whose objects gave it no credit.
         ObjectGuid questObject{};
         uint32 questObjectSince{0};
+        uint32 questObjectApproachedAt{0};  // the last step towards it
         uint32 questObjectSearchedAt{0};
         ObjectGuid unreachableQuestObject{};
         uint8 questObjectNoCredit{0};
         // The last use, while its credit is awaited (a key item's spell credits when its cast ends): when, for which
         // objective, and that objective's count before it.
         uint32 questObjectUsedAt{0};
+        uint32 questObjectAwaitedAt{0};  // the last look for the credit
+        uint32 questObjectCastMs{0};     // the cast time of its spell, 0 for a plain use
         int32 questObjectUsedIdx{0};
         uint16 questObjectCountBefore{0};
     };

@@ -32,12 +32,14 @@
 #include "QuestDef.h"
 #include "Random.h"
 #include "SharedDefines.h"
+#include "Spell.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "Timer.h"
 #include "TravelMgr.h"
 #include "WaypointMovementGenerator.h"
 #include "G3D/Vector2.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <list>
@@ -763,6 +765,7 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
         opening = GetQuestObjectOpening(object);
         data.questObject = object->GetGUID();
         data.questObjectSince = getMSTime();
+        data.questObjectApproachedAt = data.questObjectSince;
     }
 
     // A locked object without a key takes the lock's opening spell, whose range can be shorter than a click's.
@@ -776,7 +779,14 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
 
     if (!inReach)
     {
-        if (GetMSTimeDiffToNow(data.questObjectSince) >= questObjectReachTime)
+        // A fight or a rest on the way is no time spent walking to the object.
+        uint32 const now = getMSTime();
+        uint32 const pause = getMSTimeDiff(data.questObjectApproachedAt, now);
+        data.questObjectApproachedAt = now;
+        if (pause > questObjectPause)
+            data.questObjectSince += pause;
+
+        if (getMSTimeDiff(data.questObjectSince, now) >= questObjectReachTime)
         {
             data.unreachableQuestObject = data.questObject;
             data.questObject.Clear();
@@ -787,13 +797,16 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
         return true;
     }
 
-    // The bot's own cast runs out first, and a key's or a lock's spell is cast standing.
+    // The bot's own cast runs out first, and a key's or a lock's spell is cast standing and on foot.
     if (bot->IsNonMeleeSpellCast(false))
         return true;
 
-    if ((opening.keyItem || lockSpell) && bot->isMoving())
+    if ((opening.keyItem || lockSpell) && (bot->isMoving() || bot->IsMounted()))
     {
-        bot->StopMoving();
+        if (bot->isMoving())
+            bot->StopMoving();
+        if (bot->IsMounted())
+            bot->RemoveAurasByType(SPELL_AURA_MOUNTED);
         return true;
     }
 
@@ -812,10 +825,18 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
         return false;
 
     data.questObjectUsedAt = getMSTime();
+    data.questObjectAwaitedAt = data.questObjectUsedAt;
+    data.questObjectCastMs = 0;
     data.questObjectUsedIdx = objectiveIdx;
     data.questObjectCountBefore = status->second.CreatureOrGOCount[objectiveIdx];
     ObjectGuid const guid = data.questObject;
     data.questObject.Clear();
+
+    auto const noteCastTime = [&]
+    {
+        if (Spell const* cast = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL))
+            data.questObjectCastMs = std::max(cast->GetCastTime(), 0);
+    };
 
     constexpr uint8 castCount = 1;
     constexpr uint8 castFlags = 0;
@@ -833,6 +854,7 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
         WorldPacket packet(CMSG_CAST_SPELL, 16);
         packet << castCount << lockSpell->Id << castFlags << uint32(TARGET_FLAG_GAMEOBJECT) << guid.WriteAsPacked();
         bot->GetSession()->HandleCastSpellOpcode(packet);
+        noteCastTime();
         return true;
     }
 
@@ -843,6 +865,7 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
            << castFlags;
     packet << uint32(TARGET_FLAG_GAMEOBJECT) << guid.WriteAsPacked();
     bot->GetSession()->HandleUseItemOpcode(packet);
+    noteCastTime();
     return true;
 }
 
@@ -853,8 +876,13 @@ bool NewRpgDoQuestAction::AwaitQuestObjectCredit(NewRpgInfo::DoQuest& data)
     auto const status = statusMap.find(data.questId);
     if (status != statusMap.end() && status->second.CreatureOrGOCount[idx] <= data.questObjectCountBefore)
     {
-        // A fight broke off the cast: the object is tried again later.
-        if (bot->IsInCombat())
+        // A fight broke off the cast: the object is tried again later. This action does not run in combat, so a fight
+        // that is over by now shows only as a pause, longer than the one the cast itself makes.
+        uint32 const now = getMSTime();
+        bool const paused =
+            getMSTimeDiff(data.questObjectAwaitedAt, now) > questObjectPause + data.questObjectCastMs;
+        data.questObjectAwaitedAt = now;
+        if (bot->IsInCombat() || paused)
         {
             data.questObjectUsedAt = 0;
             return false;

@@ -168,6 +168,22 @@ bool IsQuestWorthDoing(Player* bot, Quest const* quest)
     return true;
 }
 
+// The quest still needs leather, ore or herbs that only a gathering profession the bot lacks gives.
+static bool NeedsMissingGatheringSkill(Player* bot, Quest const* quest)
+{
+    for (uint32 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+    {
+        uint32 const itemId = quest->RequiredItemId[i];
+        if (!itemId)
+            continue;
+
+        uint32 const skill = DCQuestSpawnIndex::GetGatheringSkill(itemId);
+        if (skill && !bot->HasSkill(skill) && bot->GetItemCount(itemId) < quest->RequiredItemCount[i])
+            return true;
+    }
+    return false;
+}
+
 bool IsQuestCapableDoing(Player* bot, Quest const* quest)
 {
     bool highLevelQuest = bot->GetLevel() + QUEST_MAX_LEVELS_ABOVE_BOT < bot->GetQuestLevel(quest);
@@ -185,7 +201,7 @@ bool IsQuestCapableDoing(Player* bot, Quest const* quest)
     if (quest->GetSuggestedPlayers() >= 2)
         return false;
 
-    return true;
+    return !NeedsMissingGatheringSkill(bot, quest);
 }
 
 uint32 GetHighestKillTargetLevel(Quest const* quest, FactionTemplateEntry const* playerFaction,

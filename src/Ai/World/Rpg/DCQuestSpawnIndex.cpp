@@ -58,6 +58,12 @@ std::vector<WorldPosition> InSight(SpawnList const& spawns, uint32 phaseMask)
 std::unordered_map<uint32, std::unordered_set<uint32>> ItemSources;
 std::unordered_map<uint32, std::unordered_map<uint32, std::vector<std::pair<bool, uint32>>>> ItemDroppers;
 
+// Quest item -> the gathering skill that is its only source. Written by Init(), read-only afterwards.
+std::unordered_map<uint32, uint32> GatheredItems;
+
+// A creature that carries the item this often (in percent) is a source of its own.
+constexpr float GATHERED_ITEM_MAX_DROP_CHANCE = 10.0f;
+
 // The items some quest asks for, one column named Item.
 std::string QuestItemQuery()
 {
@@ -138,6 +144,38 @@ std::string AllGameObjectItemQuery()
            "UNION SELECT r.Item, t.entry FROM gameobject_template t "
            "JOIN gameobject_loot_template l ON l.Entry = t.Data1 AND l.Reference > 0 "
            "JOIN reference_loot_template r ON r.Entry = l.Reference WHERE t.type IN (3, 25) AND t.Data1 > 0";
+}
+
+void LoadGatheredItems()
+{
+    // sql-ok: every value is a constant of this file or the core
+    QueryResult result = WorldDatabase.Query(
+        "SELECT t.entry, t.subclass FROM ({}) q JOIN item_template t ON t.entry = q.Item "
+        "WHERE t.class = {} AND t.subclass IN ({}, {}, {}) AND t.entry NOT IN "
+        "(SELECT Item FROM creature_loot_template WHERE Reference = 0 AND Chance >= {})",
+        QuestItemQuery(), uint32(ITEM_CLASS_TRADE_GOODS), uint32(ITEM_SUBCLASS_LEATHER),
+        uint32(ITEM_SUBCLASS_METAL_STONE), uint32(ITEM_SUBCLASS_HERB), GATHERED_ITEM_MAX_DROP_CHANCE);
+    if (!result)
+        return;
+
+    do
+    {
+        uint32 skill = SKILL_HERBALISM;
+        switch ((*result)[1].Get<uint8>())
+        {
+            case ITEM_SUBCLASS_LEATHER:
+                skill = SKILL_SKINNING;
+                break;
+            case ITEM_SUBCLASS_METAL_STONE:
+                skill = SKILL_MINING;
+                break;
+            default:
+                break;
+        }
+        GatheredItems.emplace((*result)[0].Get<uint32>(), skill);
+    } while (result->NextRow());
+
+    LOG_INFO("playerbots", "Quest items only a gathering profession gives: {}", GatheredItems.size());
 }
 
 // The quest is filed under a zone of another map: a battleground, dungeon, raid or a city of another continent.
@@ -726,6 +764,7 @@ void DCQuestSpawnIndex::Init()
         }
     }
 
+    LoadGatheredItems();
     GetIndex();
     GetEnderSpawns();
     ObjectiveSpawnsFromInit = true;
@@ -837,6 +876,12 @@ std::vector<WorldPosition> DCQuestSpawnIndex::GetObjectivePositions(uint32 quest
     QuestSpawns const* quest = FindQuest(questId, mapId);
     return quest && objectiveIdx < QUEST_OBJECTIVES_COUNT ? InSight(quest->objectives[objectiveIdx], phaseMask)
                                                           : std::vector<WorldPosition>{};
+}
+
+uint32 DCQuestSpawnIndex::GetGatheringSkill(uint32 itemId)
+{
+    auto const itr = GatheredItems.find(itemId);
+    return itr != GatheredItems.end() ? itr->second : 0;
 }
 
 std::vector<std::pair<uint32, uint32>> DCQuestSpawnIndex::GetUnplayable()
