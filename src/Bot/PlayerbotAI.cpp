@@ -2313,6 +2313,13 @@ void PlayerbotAI::ApplyInstanceStrategies(uint32 mapId, bool tellMaster)
         {MAP_UTGARDE_KEEP, "wotlk-uk"},
         {MAP_UTGARDE_PINNACLE, "wotlk-up"},
         {MAP_VIOLET_HOLD, "wotlk-vh"},
+
+        // DarkChaos: Cataclysm dungeon ports (no core MAP_ ids)
+        {645, "cata-brc"}, // Blackrock Caverns
+        {657, "cata-vp"},  // The Vortex Pinnacle
+        {670, "cata-gb"},  // Grim Batol
+        {725, "cata-sc"},  // The Stonecore
+        {755, "cata-lc"},  // Lost City of the Tol'vir
     };
 
     for (auto const& entry : instanceStrategies)

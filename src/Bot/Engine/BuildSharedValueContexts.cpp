@@ -7,6 +7,7 @@
 #include "AiObjectContext.h"
 #include "Aq40ValueContext.h"
 #include "BTValueContext.h"
+#include "CataCommonValueContext.h"
 #include "GDValueContext.h"
 #include "GruulValueContext.h"
 #include "HyjalValueContext.h"
@@ -19,6 +20,7 @@
 #include "SWPValueContext.h"
 #include "TKValueContext.h"
 #include "UBValueContext.h"
+#include "VPValueContext.h"
 #include "ZAValueContext.h"
 #include "ValueContext.h"
 
@@ -41,4 +43,6 @@ void AiObjectContext::BuildSharedValueContexts(
     valueContexts.Add(new TbcDungeonMgTValueContext());
     valueContexts.Add(new TbcDungeonUnderbogValueContext());
     valueContexts.Add(new WotlkDungeonGDValueContext());
+    valueContexts.Add(new CataDungeonVPValueContext());
+    valueContexts.Add(new CataDungeonCommonValueContext());
 }

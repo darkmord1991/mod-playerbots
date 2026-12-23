@@ -10,6 +10,7 @@
 #include "Aq40ActionContext.h"
 #include "BTActionContext.h"
 #include "BWLActionContext.h"
+#include "CataDungeonActionContext.h"
 #include "ChatActionContext.h"
 #include "EoEActionContext.h"
 #include "GruulActionContext.h"
@@ -82,4 +83,6 @@ void AiObjectContext::BuildSharedActionContexts(
     actionContexts.Add(new WotlkDungeonFoSActionContext());
     actionContexts.Add(new WotlkDungeonPoSActionContext());
     actionContexts.Add(new WotlkDungeonToCActionContext());
+    actionContexts.Add(new CataDungeonVPActionContext());
+    actionContexts.Add(new CataDungeonCommonActionContext());
 }

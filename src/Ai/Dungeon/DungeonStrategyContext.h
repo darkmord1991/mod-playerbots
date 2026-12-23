@@ -10,6 +10,7 @@
 #include "ACStrategy.h"
 #include "AKStrategy.h"
 #include "ANStrategy.h"
+#include "CataCommonStrategy.h"
 #include "CoSStrategy.h"
 #include "DTKStrategy.h"
 #include "FoSStrategy.h"
@@ -29,6 +30,7 @@
 #include "UBStrategy.h"
 #include "UKStrategy.h"
 #include "UPStrategy.h"
+#include "VPStrategy.h"
 #include "VHStrategy.h"
 
 class DungeonStrategyContext : public NamedObjectContext<Strategy>
@@ -63,6 +65,13 @@ public:
         creators["wotlk-toc"] = &DungeonStrategyContext::wotlk_toc;     // Trial of the Champion
         creators["wotlk-pos"] = &DungeonStrategyContext::wotlk_pos;     // Pit of Saron
         creators["wotlk-fos"] = &DungeonStrategyContext::wotlk_fos;     // The Forge of Souls
+
+        // Cataclysm (DarkChaos ports)
+        creators["cata-vp"] = &DungeonStrategyContext::cata_vp;         // The Vortex Pinnacle
+        creators["cata-sc"] = &DungeonStrategyContext::cata_sc;         // The Stonecore
+        creators["cata-lc"] = &DungeonStrategyContext::cata_lc;         // Lost City of the Tol'vir
+        creators["cata-gb"] = &DungeonStrategyContext::cata_gb;         // Grim Batol
+        creators["cata-brc"] = &DungeonStrategyContext::cata_brc;       // Blackrock Caverns
     }
 
 private:
@@ -88,6 +97,11 @@ private:
     static Strategy* wotlk_fos(PlayerbotAI* botAI) { return new WotlkDungeonFoSStrategy(botAI); }
     static Strategy* wotlk_pos(PlayerbotAI* botAI) { return new WotlkDungeonPoSStrategy(botAI); }
     static Strategy* wotlk_toc(PlayerbotAI* botAI) { return new WotlkDungeonToCStrategy(botAI); }
+    static Strategy* cata_vp(PlayerbotAI* botAI) { return new CataDungeonVPStrategy(botAI); }
+    static Strategy* cata_sc(PlayerbotAI* botAI) { return new CataDungeonCommonStrategy(botAI, "cata-sc"); }
+    static Strategy* cata_lc(PlayerbotAI* botAI) { return new CataDungeonCommonStrategy(botAI, "cata-lc"); }
+    static Strategy* cata_gb(PlayerbotAI* botAI) { return new CataDungeonCommonStrategy(botAI, "cata-gb"); }
+    static Strategy* cata_brc(PlayerbotAI* botAI) { return new CataDungeonCommonStrategy(botAI, "cata-brc"); }
 };
 
 #endif
