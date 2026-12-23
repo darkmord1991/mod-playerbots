@@ -3700,7 +3700,9 @@ Playerbots.DCChallengeModes.Chance = 15
 #                    often, so they end up naked and stay that way.
 #   SelfCrafted .... may only equip self-crafted items. Bots cannot craft their
 #                    own gear, so this effectively strips them.
-#   ItemQuality .... white and grey gear only. Safe: the bot just runs poor.
+#   ItemQuality .... white and grey gear only. Such gear hardly exists above level
+#                    80, and the gear a bot gets after a level change is refused,
+#                    so the bot ends up naked.
 #   SlowXp ......... 50% experience. Safe.
 #   VerySlowXp ..... 25% experience. Safe.
 #   QuestXpOnly .... experience from quests only. Safe.
@@ -3709,10 +3711,10 @@ Playerbots.DCChallengeModes.Chance = 15
 #   IronManPlus .... IronMan plus no talents, glyphs, grouping or dungeons. A
 #                    bot under this can never be group-finder backfill.
 #
-# Hardcore is in the default list, so roughly Chance/5 of bots run it - loud but
+# Hardcore is in the default list, so roughly Chance/4 of bots run it - loud but
 # self-cleaning, provided RetireDeceased below stays on. Drop it from the list to
-# go back to the four modes that only change a bot's numbers.
-Playerbots.DCChallengeModes.Modes = "Hardcore,ItemQuality,SlowXp,VerySlowXp,QuestXpOnly"
+# go back to the three modes that only change a bot's numbers.
+Playerbots.DCChallengeModes.Modes = "Hardcore,SlowXp,VerySlowXp,QuestXpOnly"
 
 # Chance (percent) that a bot which already rolled one mode also picks up a
 # second from the same list - the combination aura the challenge system shows
