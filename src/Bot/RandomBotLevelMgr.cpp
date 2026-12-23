@@ -18,6 +18,7 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotFactory.h"
+#include "PlayerbotGuildMgr.h"
 #include "Playerbots.h"
 #include "QueryResult.h"
 #include "Random.h"
@@ -50,7 +51,15 @@ static void TeleportRerolledLowLevelBot(Player* bot)
         return;
 
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
-    if (!botAI || botAI->HasGameClientMaster())
+    if (!botAI)
+    {
+        // Re-rolled by the login hook, which runs before the bot gets its AI, and the teleport needs it.
+        constexpr uint32 LOGIN_TELEPORT_DELAY = 5;  // seconds
+        sRandomPlayerbotMgr.ScheduleTeleport(bot->GetGUID().GetCounter(), LOGIN_TELEPORT_DELAY);
+        return;
+    }
+
+    if (botAI->HasGameClientMaster())
         return;
 
     sRandomPlayerbotMgr.RandomTeleportForLevel(bot);
@@ -1010,8 +1019,9 @@ void RandomBotLevelMgr::OnBotLogin(Player* player)
     if (IsNameInExcludeList(player, sPlayerbotAIConfig.ResetBotLevelExcludeNames))
         return;
 
-    PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
-    if (sPlayerbotAIConfig.ResetBotLevelIgnoreGuildWithRealPlayers && botAI && botAI->IsInRealGuild())
+    // The bot has no AI yet at login, so ask the guild manager.
+    if (sPlayerbotAIConfig.ResetBotLevelIgnoreGuildWithRealPlayers &&
+        PlayerbotGuildMgr::instance().IsRealGuild(player))
         return;
 
     uint8 currentLevel = player->GetLevel();

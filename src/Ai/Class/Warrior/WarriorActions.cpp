@@ -48,7 +48,7 @@ bool CastBerserkerRageAction::isUseful()
 bool CastSunderArmorAction::isUseful()
 {
     Group* group = bot->GetGroup();
-    if (!group)
+    if (!group || !CastSpellAction::isUseful())
         return false;
 
     if (!PlayerbotAI::IsTank(bot, false))

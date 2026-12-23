@@ -51,6 +51,11 @@ bool PlayerbotGuildMgr::CreateGuild(Player* player, std::string guildName)
     entry.faction = player->GetTeamId();
 
     _guildCache[guild->GetId()] = entry;
+
+    auto const nameItr = _guildNames.find(guildName);
+    if (nameItr != _guildNames.end())
+        nameItr->second = false;
+
     return true;
 }
 

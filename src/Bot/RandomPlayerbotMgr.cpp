@@ -641,6 +641,7 @@ void RandomPlayerbotMgr::AssignAccountTypes()
     PlayerbotsDatabasePreparedStatement* assignmentsStmt = PlayerbotsDatabase.GetPreparedStatement(PLAYERBOTS_SEL_ACCOUNT_TYPE);
     PreparedQueryResult existingAssignments = PlayerbotsDatabase.Query(assignmentsStmt);
     std::map<uint32, uint8> currentAssignments;
+    uint32 foreignAssignments = 0;
 
     if (existingAssignments)
     {
@@ -649,9 +650,18 @@ void RandomPlayerbotMgr::AssignAccountTypes()
             Field* fields = existingAssignments->Fetch();
             uint32 accountId = fields[0].Get<uint32>();
             uint8 accountType = fields[1].Get<uint8>();
-            currentAssignments[accountId] = accountType;
+
+            // A row can outlive its account, or name one that no longer has the bot prefix: that one is a player's.
+            if (std::binary_search(allRandomBotAccounts.begin(), allRandomBotAccounts.end(), accountId))
+                currentAssignments[accountId] = accountType;
+            else
+                ++foreignAssignments;
         } while (existingAssignments->NextRow());
     }
+
+    if (foreignAssignments)
+        LOG_WARN("playerbots", "Ignored {} rows of playerbots_account_type whose account is no random bot account",
+                 foreignAssignments);
 
     // Mark ALL randombot accounts as unassigned if not already assigned
     for (uint32 accountId : allRandomBotAccounts)
