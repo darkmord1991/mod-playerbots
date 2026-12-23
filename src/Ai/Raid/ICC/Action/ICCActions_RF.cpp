@@ -8,6 +8,7 @@
 #include "ICCActions.h"
 #include "ICCScripts.h"
 #include "ICCTriggers.h"
+#include "MsTimeRules.h"
 #include "Multiplier.h"
 #include "NearestNpcsValue.h"
 #include "ObjectAccessor.h"
@@ -912,7 +913,7 @@ bool IccRotfaceAvoidVileGasAction::Execute(Event /*event*/)
 
     auto& waitMap = st.rotfaceVileGasWaitUntil;
     auto waitIt = waitMap.find(bot->GetGUID());
-    bool const inWait = waitIt != waitMap.end() && now < waitIt->second;
+    bool const inWait = waitIt != waitMap.end() && BotMsTime::Before(now, waitIt->second);
 
     if (!isVictim && !hasAura && !inWait)
     {

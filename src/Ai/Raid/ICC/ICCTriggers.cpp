@@ -9,6 +9,7 @@
 #include "GridNotifiers.h"
 #include "ICCActions.h"
 #include "ICCScripts.h"
+#include "MsTimeRules.h"
 #include "NearestNpcsValue.h"
 #include "ObjectAccessor.h"
 #include "PlayerbotAIConfig.h"
@@ -229,7 +230,7 @@ bool IccFestergutAvoidMalleableGooTrigger::IsActive()
         {
             uint32 waitUntil = impact.castTime + impactLifetimeMs;
             auto& slot = st.festergutGooWaitUntil[botGuid];
-            if (waitUntil > slot)
+            if (!slot || BotMsTime::Before(slot, waitUntil))
                 slot = waitUntil;
             return true;
         }
@@ -238,7 +239,7 @@ bool IccFestergutAvoidMalleableGooTrigger::IsActive()
     auto it = st.festergutGooWaitUntil.find(botGuid);
     if (it != st.festergutGooWaitUntil.end())
     {
-        if (now < it->second)
+        if (BotMsTime::Before(now, it->second))
             return true;
         st.festergutGooWaitUntil.erase(it);
     }
@@ -316,7 +317,7 @@ bool IccRotfaceAvoidVileGasTrigger::IsActive()
 
     auto const& waitMap = st.rotfaceVileGasWaitUntil;
     auto it = waitMap.find(bot->GetGUID());
-    if (it != waitMap.end() && now < it->second)
+    if (it != waitMap.end() && BotMsTime::Before(now, it->second))
         return true;
 
     return false;

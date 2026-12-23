@@ -7,6 +7,7 @@
 #include "WarlockActions.h"
 #include "Event.h"
 #include "Item.h"
+#include "MsTimeRules.h"
 #include "ObjectGuid.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
@@ -259,7 +260,7 @@ void CleanupSoulstoneReservations()
     std::lock_guard<std::mutex> lock(soulstoneReservationsMutex);
     for (auto it = soulstoneReservations.begin(); it != soulstoneReservations.end();)
     {
-        if (it->second <= now)
+        if (!BotMsTime::Before(now, it->second))
             it = soulstoneReservations.erase(it);
         else
             ++it;
@@ -283,7 +284,8 @@ bool UseSoulstoneMasterAction::Execute(Event /*event*/)
 
     {
         std::lock_guard<std::mutex> lock(soulstoneReservationsMutex);
-        if (soulstoneReservations.count(master->GetGUID()) && soulstoneReservations[master->GetGUID()] > now)
+        if (soulstoneReservations.count(master->GetGUID()) &&
+            BotMsTime::Before(now, soulstoneReservations[master->GetGUID()]))
             return false;  // Already being soulstoned
 
         soulstoneReservations[master->GetGUID()] = now + 2500;  // Reserve for 2.5 seconds
@@ -323,7 +325,8 @@ bool UseSoulstoneTankAction::Execute(Event /*event*/)
                 !HasSoulstoneAura(member))
             {
                 std::lock_guard<std::mutex> lock(soulstoneReservationsMutex);
-                if (soulstoneReservations.count(member->GetGUID()) && soulstoneReservations[member->GetGUID()] > now)
+                if (soulstoneReservations.count(member->GetGUID()) &&
+                    BotMsTime::Before(now, soulstoneReservations[member->GetGUID()]))
                     continue;  // Already being soulstoned
 
                 float distance = ServerFacade::instance().GetDistance2d(bot, member);
@@ -346,7 +349,7 @@ bool UseSoulstoneTankAction::Execute(Event /*event*/)
                 {
                     std::lock_guard<std::mutex> lock(soulstoneReservationsMutex);
                     if (soulstoneReservations.count(member->GetGUID()) &&
-                        soulstoneReservations[member->GetGUID()] > now)
+                        BotMsTime::Before(now, soulstoneReservations[member->GetGUID()]))
                         continue;  // Already being soulstoned
 
                     float distance = ServerFacade::instance().GetDistance2d(bot, member);
@@ -390,7 +393,7 @@ bool UseSoulstoneHealerAction::Execute(Event /*event*/)
                 {
                     std::lock_guard<std::mutex> lock(soulstoneReservationsMutex);
                     if (soulstoneReservations.count(member->GetGUID()) &&
-                        soulstoneReservations[member->GetGUID()] > now)
+                        BotMsTime::Before(now, soulstoneReservations[member->GetGUID()]))
                         continue;  // Already being soulstoned
 
                     float distance = ServerFacade::instance().GetDistance2d(bot, member);

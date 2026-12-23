@@ -767,7 +767,7 @@ bool MovementAction::IsDuplicateMove(float x, float y, float z)
     LastMovement& lastMove = *context->GetValue<LastMovement&>("last movement");
 
     // A duplicate is a request for the same destination in the MaxWaitForMove period.
-    if (lastMove.msTime + sPlayerbotAIConfig.MaxWaitForMove < getMSTime() ||
+    if (getMSTimeDiff(lastMove.msTime, getMSTime()) > sPlayerbotAIConfig.MaxWaitForMove ||
         lastMove.lastMoveShort.GetExactDist(x, y, z) > 0.01f)
         return false;
 
@@ -1598,7 +1598,7 @@ bool FleeWithPetAction::Execute(Event /*event*/)
 
 bool AvoidAoeAction::isUseful()
 {
-    if (getMSTime() - moveInterval < uint32(lastMoveTimer))
+    if (getMSTimeDiff(lastMoveTimer, getMSTime()) < uint32(moveInterval))
         return false;
 
     GuidVector traps = AI_VALUE(GuidVector, "nearest trap with damage");
@@ -1632,7 +1632,7 @@ constexpr float AREA_EXIT_ANGLES[] = {0.0f,           float(M_PI) / 4,     -floa
 void PruneFleeInfo(std::list<FleeInfo>& infoList)
 {
     uint32 const curTS = getMSTime();
-    while (!infoList.empty() && (infoList.size() > 10 || infoList.front().timestamp + 5000 < curTS))
+    while (!infoList.empty() && (infoList.size() > 10 || getMSTimeDiff(infoList.front().timestamp, curTS) > 5000))
         infoList.pop_front();
 }
 }  // namespace
@@ -1979,7 +1979,7 @@ bool MovementAction::FleePosition(Position pos, float radius, uint32 minInterval
 {
     std::list<FleeInfo>& infoList = AI_VALUE(std::list<FleeInfo>&, "recently flee info");
 
-    if (!infoList.empty() && infoList.back().timestamp + minInterval > getMSTime())
+    if (!infoList.empty() && getMSTimeDiff(infoList.back().timestamp, getMSTime()) < minInterval)
         return false;
 
     Position bestPos;
@@ -2010,7 +2010,7 @@ bool MovementAction::StepOutOfArea(Position const& centre, float radius, std::ve
     // FleePosition steps at most 5 yd from the bot and never checks the spot against the area, so from
     // near the centre it often ends inside.
     std::list<FleeInfo>& infoList = AI_VALUE(std::list<FleeInfo>&, "recently flee info");
-    if (!infoList.empty() && infoList.back().timestamp + minInterval > getMSTime())
+    if (!infoList.empty() && getMSTimeDiff(infoList.back().timestamp, getMSTime()) < minInterval)
         return false;
 
     float const exitDistance = radius + AREA_EXIT_MARGIN;
@@ -2101,7 +2101,7 @@ bool MovementAction::CheckLastFlee(float curAngle, std::list<FleeInfo>& infoList
     for (FleeInfo& info : infoList)
     {
         // more than 5 sec
-        if (info.timestamp + 5000 < curTS)
+        if (getMSTimeDiff(info.timestamp, curTS) > 5000)
         {
             continue;
         }
@@ -2117,7 +2117,7 @@ bool MovementAction::CheckLastFlee(float curAngle, std::list<FleeInfo>& infoList
 
 bool CombatFormationMoveAction::isUseful()
 {
-    if (getMSTime() - moveInterval < uint32(lastMoveTimer))
+    if (getMSTimeDiff(lastMoveTimer, getMSTime()) < uint32(moveInterval))
         return false;
 
     if (bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr)
