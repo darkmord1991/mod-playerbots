@@ -770,7 +770,10 @@ Playerbots.EndFishingWithMaster = 30.0
 #
 
 # Enable/Disable randomly generated password for randombot accounts
-Playerbots.RandomBotRandomPassword = 0
+# With 0 a randombot account's password is its account name, so anyone who can reach the authserver can log in
+# as any bot. Only accounts created after the change get a random password; lock the existing ones by IP
+# (account.locked = 1, last_ip = '127.0.0.1': bots never log in through the authserver).
+Playerbots.RandomBotRandomPassword = 1
 
 # Minimum and maximum levels for randombots
 Playerbots.RandomBotMinLevel = 1

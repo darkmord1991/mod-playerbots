@@ -5,6 +5,7 @@
  */
 
 #include "PlayerbotMgr.h"
+#include "AccountMgr.h"
 #include "PlayerbotsDatabase.h"
 #include "BotStartLocation.h"
 #include "BroadcastHelper.h"
@@ -2014,15 +2015,14 @@ void PlayerbotMgr::HandleSetSecurityKeyCommand(Player* player, std::string const
 
 void PlayerbotMgr::HandleLinkAccountCommand(Player* player, std::string const& accountName, std::string const& key)
 {
-    QueryResult result = LoginDatabase.Query("SELECT id FROM account WHERE username = '{}'", accountName);
-    if (!result)
+    // DarkChaos: the name a player typed went into this query as text (SQL injection into the auth database from a
+    // SEC_PLAYER command); AccountMgr::GetId binds it as a parameter
+    uint32 linkedAccountId = AccountMgr::GetId(accountName);
+    if (!linkedAccountId)
     {
         ChatHandler(player->GetSession()).PSendSysMessage("Account not found.");
         return;
     }
-
-    Field* fields = result->Fetch();
-    uint32 linkedAccountId = fields[0].Get<uint32>();
 
     PlayerbotsDatabasePreparedStatement* keyStmt = PlayerbotsDatabase.GetPreparedStatement(PLAYERBOTS_SEL_ACCOUNT_KEY);
     keyStmt->SetData(0, linkedAccountId);
@@ -2099,15 +2099,14 @@ void PlayerbotMgr::HandleViewLinkedAccountsCommand(Player* player)
 
 void PlayerbotMgr::HandleUnlinkAccountCommand(Player* player, std::string const& accountName)
 {
-    QueryResult result = LoginDatabase.Query("SELECT id FROM account WHERE username = '{}'", accountName);
-    if (!result)
+    // DarkChaos: the name a player typed went into this query as text (SQL injection into the auth database from a
+    // SEC_PLAYER command); AccountMgr::GetId binds it as a parameter
+    uint32 linkedAccountId = AccountMgr::GetId(accountName);
+    if (!linkedAccountId)
     {
         ChatHandler(player->GetSession()).PSendSysMessage("Account not found.");
         return;
     }
-
-    Field* fields = result->Fetch();
-    uint32 linkedAccountId = fields[0].Get<uint32>();
     uint32 accountId = player->GetSession()->GetAccountId();
 
     PlayerbotsDatabasePreparedStatement* stmt = PlayerbotsDatabase.GetPreparedStatement(PLAYERBOTS_DEL_ACCOUNT_LINK);
