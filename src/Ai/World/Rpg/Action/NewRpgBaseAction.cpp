@@ -15,6 +15,7 @@
 #include "GossipDef.h"
 #include "GridTerrainData.h"
 #include "IVMapMgr.h"
+#include "MapTickStats.h"
 #include "MoveSpline.h"
 #include "NewRpgHelpers.h"
 #include "NewRpgInfo.h"
@@ -27,6 +28,7 @@
 #include "ObjectMgr.h"
 #include "OutdoorPvPMgr.h"
 #include "PathGenerator.h"
+#include "PerfMonitor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
@@ -58,6 +60,15 @@ bool NewRpgBaseAction::isUseful() { return !bot->isMoving() || bot->IsInFlight()
 
 bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
 {
+    // `.playerbots pmon`: the path helpers' share of the RPG actions' time.
+    PerformanceData* perfData = nullptr;
+    if (sPerfMonitor.IsEnabled())
+    {
+        static thread_local PerformanceData* data = sPerfMonitor.acquire(PERF_MON_TOTAL, "NewRpg MoveFarTo");
+        perfData = data;
+    }
+    PerfMonitorScope perfScope(perfData);
+
     if (dest == WorldPosition())
         return false;
 
@@ -89,18 +100,17 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
     // way the bot was counted stuck at once and teleported to its target. A gap of more than MOVE_FAR_GAP_MS between two
     // calls shortens the time counted as stuck by that gap (never below zero: the mark cannot move past now).
     // Ported from SquidBots (Zyth45/mod-playerbots 5d4d0e08).
+    constexpr uint32 MOVE_FAR_GAP_MS = 5000;
+    uint32 gap = 0;
     {
-        constexpr uint32 MOVE_FAR_GAP_MS = 5000;
         uint32 const now = getMSTime();
         uint32& last = botAI->rpgInfo.moveFarLastMs;
-        if (last && botAI->rpgInfo.stuckTs)
+        if (last)
+            gap = getMSTimeDiff(last, now);
+        if (last && botAI->rpgInfo.stuckTs && gap > MOVE_FAR_GAP_MS)
         {
-            uint32 const gap = getMSTimeDiff(last, now);
-            if (gap > MOVE_FAR_GAP_MS)
-            {
-                uint32 const stuckFor = getMSTimeDiff(botAI->rpgInfo.stuckTs, now);
-                botAI->rpgInfo.stuckTs = now - (stuckFor > gap ? stuckFor - gap : 0);
-            }
+            uint32 const stuckFor = getMSTimeDiff(botAI->rpgInfo.stuckTs, now);
+            botAI->rpgInfo.stuckTs = now - (stuckFor > gap ? stuckFor - gap : 0);
         }
 
         last = now;
@@ -109,46 +119,83 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
     // GetDistance does not check the map, so a destination on a different map gets no stuck check.
     bool const onTransport = bot->GetTransport() != nullptr;
     bool const crossMap = bot->GetMapId() != dest.GetMapId();
-    bool const waitingAtDock = !onTransport && !crossMap && IsHoldingAtDockWait();
+    uint32 dockEntry = 0;
+    bool const waitingAtDock = !onTransport && !crossMap && IsHoldingAtDockWait(&dockEntry);
     if (onTransport || crossMap || waitingAtDock)
     {
         botAI->rpgInfo.stuckTs = getMSTime();
         botAI->rpgInfo.stuckAttempts = 0;
+        if (!waitingAtDock)
+            botAI->rpgInfo.liftWaitMs = 0;
+
+        // A lift comes back in 143 s or less (the Deeprun Tram). A bot that waited LIFT_WAIT_MS for one cannot board
+        // it: it teleports, as a stuck bot below. A gap between two calls counts as MOVE_FAR_GAP_MS at most.
+        constexpr uint32 LIFT_WAIT_MS = 5 * MINUTE * IN_MILLISECONDS;
+        GameObjectTemplate const* dock = waitingAtDock ? sObjectMgr->GetGameObjectTemplate(dockEntry) : nullptr;
+        if (dock && dock->type == GAMEOBJECT_TYPE_TRANSPORT)
+        {
+            botAI->rpgInfo.liftWaitMs += std::min(gap, MOVE_FAR_GAP_MS);
+            if (botAI->rpgInfo.liftWaitMs >= LIFT_WAIT_MS)
+            {
+                botAI->rpgInfo.liftWaitMs = 0;
+                return TeleportStuckBot(dest, Acore::StringFormat("waited too long for lift {}", dockEntry));
+            }
+        }
+
         return MoveTo2(dest);
     }
 
     // stuck check
+    NewRpgInfo& info = botAI->rpgInfo;
     float disToDest = bot->GetDistance(dest);
     // Require a meaningful improvement (5yd) to reset the stuck counter.
     // The old 1yd threshold was small enough that bots oscillating back
     // and forth around an obstacle would keep "making progress" forever
     // and never trigger the teleport recovery below.
-    if (disToDest + 5.0f < botAI->rpgInfo.nearestMoveFarDis)
+    if (disToDest + 5.0f < info.nearestMoveFarDis)
     {
-        botAI->rpgInfo.nearestMoveFarDis = disToDest;
-        botAI->rpgInfo.stuckTs = getMSTime();
-        botAI->rpgInfo.stuckAttempts = 0;
+        info.nearestMoveFarDis = disToDest;
+        info.stuckTs = getMSTime();
+        info.stuckAttempts = 0;
+        info.liftWaitMs = 0;
     }
-    else if (!inCombat && ++botAI->rpgInfo.stuckAttempts >= 5 &&
-             GetMSTimeDiffToNow(botAI->rpgInfo.stuckTs) >= stuckTime)
+    else if (!inCombat)
     {
-        // No meaningful progress toward dest for `stuckTime`: fall
-        // back to teleporting directly so the bot can get on with
-        // its RPG objective instead of oscillating indefinitely.
-        botAI->rpgInfo.stuckTs = getMSTime();
-        botAI->rpgInfo.stuckAttempts = 0;
-        AreaTableEntry const* entry = sAreaTableStore.LookupEntry(bot->GetZoneId());
-        std::string zone_name = PlayerbotAI::GetLocalizedAreaName(entry);
-        LOG_DEBUG(
-            "playerbots",
-            "[New RPG] Teleport {} from ({},{},{},{}) to ({},{},{},{}) as it stuck when moving far - Zone: {} ({})",
-            bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId(),
-            dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), dest.GetMapId(), bot->GetZoneId(),
-            zone_name);
-        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-        return bot->TeleportTo(dest);
+        if (++info.stuckAttempts == 1)
+        {
+            info.stuckFromPos = WorldPosition(bot);
+            info.stuckFromMs = getMSTime();
+        }
+
+        // No meaningful progress toward dest for `stuckTime`: fall back to teleporting directly so the bot can get on
+        // with its RPG objective instead of oscillating indefinitely.
+        bool const stuckByTime = info.stuckAttempts >= 5 && GetMSTimeDiffToNow(info.stuckTs) >= stuckTime;
+        // The gap rule above keeps the stuck time of a bot called seldom (a throttled bot) near zero: MOVE_FAR_TRIES
+        // calls within 10 yd of the first, over stuckTime or more, also count.
+        constexpr uint32 MOVE_FAR_TRIES = 20;
+        bool const stuckByTries = info.stuckAttempts >= MOVE_FAR_TRIES &&
+                                  GetMSTimeDiffToNow(info.stuckFromMs) >= stuckTime &&
+                                  WorldPosition(bot).sqDistance(info.stuckFromPos) < 10.0f * 10.0f;
+        if (stuckByTime || stuckByTries)
+        {
+            info.stuckTs = getMSTime();
+            info.stuckAttempts = 0;
+            return TeleportStuckBot(dest, stuckByTime ? "stuck when moving far" : "stuck when moving far (tries)");
+        }
     }
     return MoveTo2(dest);
+}
+
+bool NewRpgBaseAction::TeleportStuckBot(WorldPosition const& dest, std::string const& reason)
+{
+    AreaTableEntry const* entry = sAreaTableStore.LookupEntry(bot->GetZoneId());
+    std::string zone_name = PlayerbotAI::GetLocalizedAreaName(entry);
+    LOG_DEBUG("playerbots", "[New RPG] Teleport {} from ({},{},{},{}) to ({},{},{},{}) as it {} - Zone: {} ({})",
+              bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId(),
+              dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), dest.GetMapId(), reason, bot->GetZoneId(),
+              zone_name);
+    bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+    return bot->TeleportTo(dest);
 }
 
 bool NewRpgBaseAction::MoveWorldObjectTo(ObjectGuid guid, float distance)
@@ -186,6 +233,14 @@ bool NewRpgBaseAction::MoveWorldObjectTo(ObjectGuid guid, float distance)
 
 bool NewRpgBaseAction::MoveRandomNear(float moveStep, MovementPriority priority, WorldObject*)
 {
+    PerformanceData* perfData = nullptr;
+    if (sPerfMonitor.IsEnabled())
+    {
+        static thread_local PerformanceData* data = sPerfMonitor.acquire(PERF_MON_TOTAL, "NewRpg MoveRandomNear");
+        perfData = data;
+    }
+    PerfMonitorScope perfScope(perfData);
+
     if (IsWaitingForLastMove(priority))
         return false;
 
@@ -206,15 +261,8 @@ bool NewRpgBaseAction::MoveRandomNear(float moveStep, MovementPriority priority,
         float dy = y + distance * sin(angle);
         float dz = z;
 
-        PathGenerator path(bot);
-        path.CalculatePath(dx, dy, dz);
-        PathType type = path.GetPathType();
-        uint32 typeOk = PATHFIND_NORMAL | PATHFIND_INCOMPLETE | PATHFIND_FARFROMPOLY;
-        bool canReach = !(type & (~typeOk));
-
-        if (!canReach)
-            continue;
-
+        // The reach check rejects a spot the bot cannot walk to in a straight line and pulls one behind a wall in
+        // front of it; the move then searches its own path, so a path search here would only repeat that work.
         if (!map->CanReachPositionAndGetValidCoords(bot, dx, dy, dz))
             continue;
 

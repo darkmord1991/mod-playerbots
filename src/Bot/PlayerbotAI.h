@@ -612,6 +612,10 @@ public:
     // The last AllowActive(ALL_ACTIVITY) kept the bot active for a reason of its own (real player near, group, queue,
     // instance), not only by the BotActiveAlone rotation (Playerbots.DCPerf.SlowIdleTriggers).
     bool IsForcedActive() const { return _forcedActive; }
+    // A lift stops for some seconds only. The lift code calls FocusOnLift at each step: boarding, ride and exit.
+    // For LIFT_FOCUS_HOLD_MS after the last call, the bot stays active and reacts after the base react delay.
+    void FocusOnLift();
+    bool HasLiftFocus();
     uint32 AutoScaleActivity(uint32 mod);
     // World thread only: caches Playerbots.botActiveAloneSmartScalePercentile of the world's tick times for
     // AutoScaleActivity, once a second.
@@ -748,6 +752,7 @@ protected:
     bool allowActive[MAX_ACTIVITY_TYPE];
     uint32 allowActiveCheckTimer[MAX_ACTIVITY_TYPE];  // BotUpdateClock ms; compared wrap-safe.
     bool _forcedActive = true;
+    uint32 _liftFocusMs = 0;  // The time of the last FocusOnLift (BotUpdateClock), 0: no focus.
     ReactionEngine* reactionEngine = nullptr;
     bool inCombat = false;
     BotCheatMask cheatMask = BotCheatMask::none;

@@ -5,6 +5,8 @@
  */
 
 #include "LastMovementValue.h"
+
+#include "PlayerbotAIConfig.h"
 #include "Timer.h"
 
 LastMovement::LastMovement() { clear(); }
@@ -18,6 +20,7 @@ LastMovement::LastMovement(LastMovement const& other)
     lastMoveShort = other.lastMoveShort;
     nextTeleport = other.nextTeleport;
     lastPath = other.lastPath;
+    partialPathDest = other.partialPathDest;
     priority = other.priority;
     msTime = other.msTime;
     holdStartMs = other.holdStartMs;
@@ -33,6 +36,7 @@ void LastMovement::clear()
 {
     lastMoveShort = WorldPosition();
     lastPath.clear();
+    partialPathDest = WorldPosition();
     lastAreaTrigger = 0;
     lastFlee = 0;
     nextTeleport = 0;
@@ -80,3 +84,20 @@ void LastMovement::setShort(WorldPosition point)
 }
 
 void LastMovement::setPath(TravelPath path) { lastPath = path; }
+
+bool LastMovement::IsOnPartialPath(WorldPosition botPos, WorldPosition destination) const
+{
+    if (lastPath.empty() || partialPathDest == WorldPosition() || botPos.GetMapId() != destination.GetMapId() ||
+        partialPathDest.GetMapId() != destination.GetMapId())
+        return false;
+
+    WorldPosition const& pathEnd = lastPath.GetPathRef().back().point;
+    if (pathEnd.GetMapId() != botPos.GetMapId())
+        return false;
+
+    // The destination can move. The limit is the same as for a full cached path.
+    float const totalDistance = botPos.GetExactDist(destination);
+    return partialPathDest.GetExactDist(destination) < totalDistance * 0.1f &&
+           pathEnd.GetExactDist(botPos) > sPlayerbotAIConfig.ReactDistance &&
+           pathEnd.GetExactDist(destination) < totalDistance;
+}

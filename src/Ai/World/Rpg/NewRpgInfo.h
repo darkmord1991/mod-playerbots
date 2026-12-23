@@ -117,9 +117,19 @@ struct NewRpgInfo
     float nearestMoveFarDis{FLT_MAX};
     uint32 stuckTs{0};
     uint32 stuckAttempts{0};
+    // Where and when (getMSTime) the first of the stuckAttempts was: MoveFarTo's limit of tries.
+    WorldPosition stuckFromPos;
+    uint32 stuckFromMs{0};
+    // The time MoveFarTo waited for a lift on the way to moveFarPos, a gap between two calls as 5 s at most.
+    uint32 liftWaitMs{0};
     // When MoveFarTo last ran (getMSTime): a long gap between two calls is no time stuck.
     uint32 moveFarLastMs{0};
     WorldPosition moveFarPos;
+    // The polygon corridor (dtPolyRef) of MoveFarTo's last full search to moveFarPos, on this map and instance: the
+    // next legs follow it without a new search.
+    std::vector<uint64> moveFarCorridor;
+    uint32 moveFarCorridorMapId{0};
+    uint32 moveFarCorridorInstanceId{0};
     // Hash of the quest log at the last log-pressure scan.
     uint64 pressureLogKey{0};
     // END MOVE_FAR

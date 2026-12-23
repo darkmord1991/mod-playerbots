@@ -71,6 +71,8 @@ bool FollowAction::FollowOnLift(Player* master)
 
     if (IsLift(botRide))
     {
+        // The bot rides with or after its master and must get off while the lift stops.
+        botAI->FocusOnLift();
         if (masterRide == botRide)
             return true;
 
@@ -118,6 +120,8 @@ bool FollowAction::FollowOnLift(Player* master)
     if (!lift)
         return false;
 
+    // The bot follows its master onto a lift and must get on while the lift stops.
+    botAI->FocusOnLift();
     WorldPosition const liftFloor = GetLiftFloor(lift);
     float const toLift = bot->GetExactDist2d(liftFloor);
     if (toLift > LIFT_WAIT_DISTANCE)

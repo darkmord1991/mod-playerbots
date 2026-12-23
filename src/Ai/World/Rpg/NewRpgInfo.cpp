@@ -109,7 +109,9 @@ void NewRpgInfo::SetMoveFarTo(WorldPosition pos)
     nearestMoveFarDis = FLT_MAX;
     stuckTs = 0;
     stuckAttempts = 0;
+    liftWaitMs = 0;
     moveFarPos = pos;
+    moveFarCorridor.clear();
 }
 
 NewRpgStatus NewRpgInfo::StatusFromString(std::string const& name)

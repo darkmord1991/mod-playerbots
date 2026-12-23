@@ -43,6 +43,7 @@ enum class PathProbeStop : uint8
     Arrived,
     NoPath,
     NoProgress,
+    NoGain,
     MaxSteps,
     NoUnit
 };
@@ -317,17 +318,30 @@ public:
 
     // Pathfinding
     std::vector<WorldPosition> getPathStepFrom(WorldPosition startPos, PathGenerator& pathfinder);
+    // keepLimited: a step that fills the point limit of the path generator keeps its points, and the chain continues
+    // from the last one. Without it, such a step gives no path. Use it only for a long trip of a bot.
     std::vector<WorldPosition> getPathFromPath(std::vector<WorldPosition> startPath, Unit* bot, uint8 maxAttempt = 40,
-                                               PathProbeInfo* info = nullptr);
+                                               PathProbeInfo* info = nullptr, bool keepLimited = false);
+    // Use it when a probe to this position stops at the start point. It probes to the ground below z, z + 8 and
+    // z - 8 at this x and y. It returns the first path that leaves the start point and sets groundPos to its end,
+    // or returns an empty vector.
+    std::vector<WorldPosition> getPathFromGroundHeights(WorldPosition startPos, Unit* bot, uint8 maxAttempt,
+                                                        WorldPosition& groundPos, bool keepLimited = false);
 
     bool GetNavMeshOffset(Unit* unit, float& horizontal, float& vertical) const;
+    // GetNavMeshOffset as "horizontal/vertical" text for a log line. "none" means that no polygon is near, or that
+    // the mmap tile of the position is not loaded.
+    std::string GetNavMeshOffsetText(Unit* unit) const;
 
-    std::vector<WorldPosition> getPathFrom(WorldPosition startPos, Unit* bot)
+    std::vector<WorldPosition> getPathFrom(WorldPosition startPos, Unit* bot, PathProbeInfo* info = nullptr)
     {
-        return getPathFromPath({startPos}, bot);
+        return getPathFromPath({startPos}, bot, 40, info);
     }
 
-    std::vector<WorldPosition> getPathTo(WorldPosition endPos, Unit* bot) { return endPos.getPathFrom(*this, bot); }
+    std::vector<WorldPosition> getPathTo(WorldPosition endPos, Unit* bot, PathProbeInfo* info = nullptr)
+    {
+        return endPos.getPathFrom(*this, bot, info);
+    }
 
     // Horizontal and vertical limits are separate, so that a path to a roof or floor below does not pass.
     // maxDistance 0 means TargetPosRecalcDistance.

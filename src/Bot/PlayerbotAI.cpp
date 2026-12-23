@@ -94,6 +94,8 @@ constexpr uint32 SPELL_DK_FROST_PRESENCE = 48263;
 constexpr uint32 SPELL_GRAVITY_LAPSE_TK = 39432;
 constexpr uint32 SPELL_GRAVITY_LAPSE_MGT = 44226;
 constexpr uint32 VEHICLE_FLAG_FIXED_POSITION = 0x00200000;
+// The lift code calls FocusOnLift at each step. The hold also covers the 10 s travel between the stops.
+constexpr uint32 LIFT_FOCUS_HOLD_MS = 15 * IN_MILLISECONDS;
 
 // Channels are shared by every map and the core changes their members under its own lock, so a bot speaks in them
 // from the world thread. Ported from SquidBots (Zyth45/mod-playerbots cc13643a).
@@ -425,6 +427,75 @@ namespace
         LOG_DEBUG("playerbots", "Bot {} landed: stale falling flag cleared at ({}, {}, {}) map {}", bot->GetName(),
                   bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
     }
+
+    // A bot that hangs over a lift shaft falls into the pit. The log tells the last move of the bot, to show how the
+    // bot got there. A drop is rare, thus the search of the map transports costs little.
+    void LogDropNearLift(Player* bot, LastMovement const& lastMove, float floorZ)
+    {
+        constexpr float LIFT_NEAR_DISTANCE = 12.0f;
+
+        for (Transport* lift : bot->GetMap()->GetAllTransports())
+        {
+            if (!lift->IsStaticTransport() || !bot->InSamePhase(lift) ||
+                bot->GetExactDist2d(lift) > LIFT_NEAR_DISTANCE)
+                continue;
+
+            WorldPosition const& moveTo = lastMove.lastMoveShort;
+            time_t const now = time(nullptr);
+            LOG_DEBUG("playerbots",
+                      "[Lift] {} drop next to lift {}: at ({:.1f},{:.1f},{:.1f}), {:.1f} yd from the lift origin, "
+                      "{:.1f} yd over the floor, lift z {:.1f}; last move to ({:.1f},{:.1f},{:.1f}) {} s ago, "
+                      "teleport wait {} s, route lift {}, path points {}",
+                      bot->GetName(), lift->GetEntry(), bot->GetPositionX(), bot->GetPositionY(),
+                      bot->GetPositionZ(), bot->GetExactDist2d(lift), bot->GetPositionZ() - floorZ,
+                      lift->GetPositionZ(), moveTo.GetPositionX(), moveTo.GetPositionY(), moveTo.GetPositionZ(),
+                      lastMove.msTime ? static_cast<int64>(GetMSTimeDiffToNow(lastMove.msTime) / IN_MILLISECONDS)
+                                      : -1,
+                      lastMove.nextTeleport > now ? static_cast<int64>(lastMove.nextTeleport - now) : 0,
+                      lastMove.lastTransportEntry, lastMove.lastPath.GetPathRef().size());
+            return;
+        }
+    }
+
+    // Out of combat, a pet or other follower more than 100 yd behind is placed at the bot: that far, it re-paths the
+    // whole way each time the bot moves, at about 1 ms per path. One follower per call.
+    void CatchUpFarFollower(Player* bot)
+    {
+        constexpr float CATCH_UP_DISTANCE = 100.0f;
+
+        if (bot->m_Controlled.empty() || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() ||
+            bot->IsFlying() || bot->GetTransport() || bot->GetVehicle())
+            return;
+
+        for (Unit* unit : bot->m_Controlled)
+        {
+            Creature* follower = unit ? unit->ToCreature() : nullptr;
+            if (!follower || follower->GetOwnerGUID() != bot->GetGUID() || !follower->IsInWorld() ||
+                !follower->IsAlive() || follower->IsInCombat() || follower->GetTransport() ||
+                follower->HasUnitState(UNIT_STATE_NOT_MOVE) || !follower->IsInMap(bot) ||
+                follower->GetExactDistSq(bot) <= CATCH_UP_DISTANCE * CATCH_UP_DISTANCE)
+                continue;
+
+            // Totems and pets told to stay are owned too; only a follower of this bot is moved.
+            MotionMaster* motion = follower->GetMotionMaster();
+            if (motion->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
+                continue;
+
+            AbstractFollower const* follow = dynamic_cast<AbstractFollower const*>(motion->top());
+            if (!follow || follow->GetTarget() != bot)
+                continue;
+
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            bot->GetClosePoint(x, y, z, follower->GetCombatReach(), PET_FOLLOW_DIST, follower->GetFollowAngle(),
+                               follower);
+            follower->NearTeleportTo(x, y, z, bot->GetOrientation());
+            LOG_DEBUG("playerbots", "Bot {} follower {} caught up at ({}, {}, {}) map {}", bot->GetName(),
+                      follower->GetName(), x, y, z, bot->GetMapId());
+            return;  // m_Controlled is not walked on after a teleport
+        }
+    }
 }
 
 void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
@@ -631,8 +702,33 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             if (newTransport && newTransport->IsMotionTransport() && !bot->GetMap()->Instanceable())
                 newTransport = nullptr;
 
+            // The core check finds a lift car up to 8 yd under the bot, or its roof. A bot stays on a lift only on
+            // the car floor, and gets on only when it stands still there. The lift code moves bots on a lift route.
+            if (transport && transport->IsStaticTransport() && MovementAction::IsStandingOnTransport(transport, bot))
+                newTransport = transport;
+            else if (newTransport && newTransport->IsStaticTransport() &&
+                     (bot->isMoving() || !MovementAction::IsStandingOnTransport(newTransport, bot)))
+                newTransport = nullptr;
+
             if (newTransport != bot->GetTransport())
             {
+                // A bot that this check takes off a lift falls when the car leaves. The log tells where it was.
+                Transport* const oldTransport = bot->GetTransport();
+                if (oldTransport && oldTransport->IsStaticTransport())
+                    LOG_DEBUG("playerbots",
+                              "[Lift] {} sync: off lift {}, at ({:.1f},{:.1f},{:.1f}), {:.1f} yd from the lift origin, "
+                              "{:+.1f} yd over it, route lift {}",
+                              bot->GetName(), oldTransport->GetEntry(), bot->GetPositionX(), bot->GetPositionY(),
+                              bot->GetPositionZ(), bot->GetExactDist2d(oldTransport),
+                              bot->GetPositionZ() - oldTransport->GetPositionZ(), lastMove.lastTransportEntry);
+
+                if (newTransport && newTransport->IsStaticTransport())
+                    LOG_DEBUG("playerbots",
+                              "[Lift] {} sync: on lift {}, at ({:.1f},{:.1f},{:.1f}), {:.1f} yd from the lift origin, "
+                              "route lift {}",
+                              bot->GetName(), newTransport->GetEntry(), bot->GetPositionX(), bot->GetPositionY(),
+                              bot->GetPositionZ(), bot->GetExactDist2d(newTransport), lastMove.lastTransportEntry);
+
                 if (bot->GetTransport())
                     bot->GetTransport()->RemovePassenger(bot, true);
 
@@ -2205,6 +2301,8 @@ void PlayerbotAI::DropToFloorIfHanging()
 
     float const above = bot->GetPositionZ() - floorZ;
     if (above > (afterTaxi ? 0.5f : 1.5f) && above <= 8.0f)
+    {
+        LogDropNearLift(bot, aiObjectContext->GetValue<LastMovement&>("last movement")->Get(), floorZ);
         bot->GetMotionMaster()->MoveFall();
 }
 
@@ -5305,6 +5403,10 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
     if (activityType == ALL_ACTIVITY)
         _forcedActive = true;
 
+    // A bot at a lift stays active. Else the rotation can stop it while the lift stops for a short time.
+    if (HasLiftFocus())
+        return true;
+
     // all bots forced active, no rotation or scaling needed
     if (sPlayerbotAIConfig.BotActiveAlone >= 100 && !sPlayerbotAIConfig.BotActiveAloneSmartScale)
         return true;
@@ -5503,6 +5605,58 @@ bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
     allowActiveCheckTimer[activityIndex] = now;
 
     return allowed;
+}
+
+void PlayerbotAI::FocusOnLift()
+{
+    // A new focus applies at once, not after the 4.5 s cache of AllowActivity.
+    if (!HasLiftFocus())
+    {
+        for (bool& allowed : allowActive)
+            allowed = true;
+
+        _forcedActive = true;
+    }
+
+    _liftFocusMs = std::max<uint32>(1, BotUpdateClock::NowMs());
+}
+
+bool PlayerbotAI::HasLiftFocus()
+{
+    if (!_liftFocusMs)
+        return false;
+
+    // The focus ends after the hold. The clear also prevents a false focus when the clock wraps.
+    if (getMSTimeDiff(_liftFocusMs, BotUpdateClock::NowMs()) < LIFT_FOCUS_HOLD_MS)
+        return true;
+
+    _liftFocusMs = 0;
+    return false;
+}
+
+namespace
+{
+std::atomic<uint32> smartScaleDiff{0};  // written by UpdateSmartScaleDiff on the world thread
+uint32 smartScaleSinceMs = 0;           // world thread only
+}  // namespace
+
+// SmartScale slowed the lone bots from the slowest of the core's last 500 world ticks, so one isolated spike (a save,
+// a map loading its grids) put them to sleep until it left the table, 30-60 s. A percentile needs the slowness to
+// last (95: 25 slow ticks of the 500). UpdateTime::GetPercentile sorts the table, so it is read here on the world
+// thread, where the table is written, and the bots' map threads read the cached value. 100 keeps the slowest tick.
+// Ported from SquidBots b665f273 (idea from DMCK96 2ef0ee41).
+void PlayerbotAI::UpdateSmartScaleDiff(uint32 diff)
+{
+    uint32 const percentile = sPlayerbotAIConfig.BotActiveAloneSmartScalePercentile;
+    if (percentile >= 100 || !sWorldUpdateTime.GetDatasetSize())
+        return;
+
+    smartScaleSinceMs += diff;
+    if (smartScaleSinceMs < 1000 && smartScaleDiff.load(std::memory_order_relaxed))
+        return;
+
+    smartScaleSinceMs = 0;
+    smartScaleDiff.store(sWorldUpdateTime.GetPercentile(uint8(percentile)), std::memory_order_relaxed);
 }
 
 uint32 PlayerbotAI::AutoScaleActivity(uint32 mod)
@@ -7551,6 +7705,10 @@ void PlayerbotAI::RecordQuestStuck(uint32 questId, QuestStuckReason reason)
 uint32 PlayerbotAI::GetReactDelay()
 {
     uint32 base = sPlayerbotAIConfig.ReactDelay;  // Default 100(ms)
+
+    // A lift stops for a short time. A bot at a lift must see the stop in time, also in a capital (a rest area).
+    if (HasLiftFocus())
+        return base;
 
     // If dynamic react delay is disabled, use a static calculation
     if (!sPlayerbotAIConfig.DynamicReactDelay)

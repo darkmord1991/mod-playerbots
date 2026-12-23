@@ -40,6 +40,8 @@ public:
 protected:
     /* MOVEMENT RELATED */
     bool MoveFarTo(WorldPosition dest);
+    // MoveFarTo's last resort: the bot goes to dest at once. reason goes into the debug line.
+    bool TeleportStuckBot(WorldPosition const& dest, std::string const& reason);
     bool MoveWorldObjectTo(ObjectGuid guid, float distance = INTERACTION_DISTANCE);
     bool MoveRandomNear(float moveStep = 50.0f, MovementPriority priority = MovementPriority::MOVEMENT_NORMAL, WorldObject* center = nullptr);
 

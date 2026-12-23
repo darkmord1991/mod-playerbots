@@ -1887,6 +1887,66 @@ WorldPosition TravelNodeMap::GetTransportDock(WorldPosition const& shipPos, uint
     return best ? *best->getPosition() : WorldPosition();
 }
 
+// The fallback of GetFullPath when the graph gives no route: a direct chain of mmap probes on the map of the bot.
+// A route longer than the point limit gives its first part (see ResolveMovePath, partialPathDest).
+// probed: the result of the short probe that GetFullPath did before, or empty. The same probe gives the same points.
+static TravelPath ProbeFallback(WorldPosition botPos, WorldPosition destination, Unit* bot,
+                                std::vector<WorldPosition> const& probed)
+{
+    if (botPos.GetMapId() != destination.GetMapId())
+        return TravelPath();
+
+    if (sPlayerbotAIConfig.TravelNodeProbeSteps == 0)
+    {
+        LOG_DEBUG("playerbots", "[TravelFail] no graph route map {} (probe fallback disabled), {:.0f}y to dest",
+                  botPos.GetMapId(), destination.distance(botPos));
+        return TravelPath();
+    }
+
+    std::vector<WorldPosition> direct =
+        !probed.empty() ? probed
+                        : destination.getPathFromPath({botPos}, bot, sPlayerbotAIConfig.TravelNodeProbeSteps, nullptr,
+                                                      true);
+
+    // A probe that stops at the start point tries the ground at other heights. A transport has no navmesh.
+    // If one of them gives a path, its ground point is the target.
+    WorldPosition target = destination;
+    bool ground = false;
+    if (direct.size() <= 1 && bot && !bot->GetTransport())
+    {
+        WorldPosition groundPos;
+        std::vector<WorldPosition> groundPath =
+            destination.getPathFromGroundHeights(botPos, bot, sPlayerbotAIConfig.TravelNodeProbeSteps, groundPos,
+                                                 true);
+        if (groundPath.size() > 1)
+        {
+            direct = std::move(groundPath);
+            target = groundPos;
+            ground = true;
+        }
+    }
+
+    if (target.isPathTo(direct, sPlayerbotAIConfig.SpellDistance))
+        return TravelPath(direct);
+
+    // The bot plans again while it advances, so partial legs make a chain across a long journey.
+    float const remaining = direct.empty() ? -1.0f : target.distance(direct.back());
+    if (direct.size() > 1 && remaining + 10.0f < target.distance(botPos))
+    {
+        LOG_DEBUG("playerbots",
+                  "[TravelFail] no graph route map {} — partial probe{}: {} pts, {:.0f}y remaining of {:.0f}y",
+                  botPos.GetMapId(), ground ? " (ground)" : "", direct.size(), remaining, target.distance(botPos));
+        return TravelPath(direct);
+    }
+
+    LOG_DEBUG("playerbots",
+              "[TravelFail] no graph route map {} and probe made no progress ({} pts, {:.0f}y to dest), "
+              "mesh start {} end {}",
+              botPos.GetMapId(), direct.size(), destination.distance(botPos), botPos.GetNavMeshOffsetText(bot),
+              destination.GetNavMeshOffsetText(bot));
+    return TravelPath();
+}
+
 TravelPath TravelNodeMap::GetFullPath(WorldPosition botPos,
     WorldPosition destination, Unit* bot)
 {
@@ -1899,7 +1959,7 @@ TravelPath TravelNodeMap::GetFullPath(WorldPosition botPos,
         botPos.distance(destination) <= sPlayerbotAIConfig.TravelNodeDirectDistance)
     {
         beginPath = destination.getPathFromPath({botPos}, bot,
-                                                sPlayerbotAIConfig.TravelNodeProbeSteps);
+                                                sPlayerbotAIConfig.TravelNodeProbeSteps, nullptr, true);
         if (destination.isPathTo(beginPath, sPlayerbotAIConfig.SpellDistance))
             return TravelPath(beginPath);
     }
@@ -1940,6 +2000,10 @@ TravelPath TravelNodeMap::GetFullPath(WorldPosition botPos,
 
     if (startCandidates.empty() || endCandidates.empty())
     {
+        // A map without nodes (the custom maps; the node store has the stock maps only) uses the probe fallback.
+        if (botPos.GetMapId() == destination.GetMapId())
+            return ProbeFallback(botPos, destination, bot, beginPath);
+
         LOG_DEBUG("playerbots",
                   "[TravelFail] no node candidates: startMap {} ({}) endMap {} ({})",
                   botPos.GetMapId(), startCandidates.size(),
@@ -1952,6 +2016,8 @@ TravelPath TravelNodeMap::GetFullPath(WorldPosition botPos,
     std::vector<TravelNode*> badStartNodes, badEndNodes;
     int64 const travelGold = (int64)TravelBudgetFor(player);
     uint32 rejectedEnd = 0, noComponent = 0, emptyRoute = 0, unreachableStart = 0;
+    // For the log line only: the path searches of the end and start checks, and the checks that stopped with no gain.
+    uint32 endSearches = 0, startSearches = 0, noGainChecks = 0;
 
     for (TravelNode* e : endCandidates)
     {
@@ -1969,7 +2035,11 @@ TravelPath TravelNodeMap::GetFullPath(WorldPosition botPos,
         if (endNodePos.GetMapId() == destination.GetMapId() &&
             bot && bot->GetMapId() == destination.GetMapId())
         {
-            endProbe = endNodePos.getPathTo(destination, bot);
+            PathProbeInfo endInfo;
+            endProbe = endNodePos.getPathTo(destination, bot, &endInfo);
+            endSearches += endInfo.steps;
+            if (endInfo.stop == PathProbeStop::NoGain)
+                ++noGainChecks;
             endPathOk = destination.isPathTo(endProbe, sPlayerbotAIConfig.SpellDistance, endMaxZ);
         }
         else
@@ -2033,7 +2103,11 @@ TravelPath TravelNodeMap::GetFullPath(WorldPosition botPos,
 
             if (!startPathOk && bot && botPos.GetMapId() == startNodePos.GetMapId())
             {
-                pathToStart = botPos.getPathTo(startNodePos, bot);
+                PathProbeInfo startInfo;
+                pathToStart = botPos.getPathTo(startNodePos, bot, &startInfo);
+                startSearches += startInfo.steps;
+                if (startInfo.stop == PathProbeStop::NoGain)
+                    ++noGainChecks;
                 // 25y vertical tolerance: in areas with many levels, the node can be some
                 // yards above or below the mesh level of the bot.
                 startPathOk = startNodePos.isPathTo(pathToStart, maxStartDistance, 25.0f);
@@ -2055,42 +2129,13 @@ TravelPath TravelNodeMap::GetFullPath(WorldPosition botPos,
 
     LOG_DEBUG("playerbots",
               "[TravelFail] {} no graph route map {} ({:.0f},{:.0f},{:.0f}) -> map {}: {} start / {} end candidates, "
-              "rejected: end {}, no component {}, empty route {}, unreachable start {}",
+              "rejected: end {}, no component {}, empty route {}, unreachable start {}, "
+              "searches: end {}, start {}, no gain {}",
               bot ? bot->GetName() : "?", botPos.GetMapId(), botPos.GetPositionX(), botPos.GetPositionY(),
               botPos.GetPositionZ(), destination.GetMapId(), startCandidates.size(), endCandidates.size(), rejectedEnd,
-              noComponent, emptyRoute, unreachableStart);
+              noComponent, emptyRoute, unreachableStart, endSearches, startSearches, noGainChecks);
 
-    // Fallback when the graph gave no usable route: try a direct chain of mmap probes on the
-    // map of the bot (step budget: Playerbots.TravelNodeProbeSteps, 0 = off).
-    if (sPlayerbotAIConfig.TravelNodeProbeSteps > 0 &&
-        botPos.GetMapId() == destination.GetMapId())
-    {
-        std::vector<WorldPosition> direct =
-            destination.getPathFromPath({botPos}, bot, sPlayerbotAIConfig.TravelNodeProbeSteps);
-        if (destination.isPathTo(direct, sPlayerbotAIConfig.SpellDistance))
-            return TravelPath(direct);
-
-        // The bot plans again while it advances, so partial legs make a chain across a long journey.
-        float const remaining = direct.empty() ? -1.0f : destination.distance(direct.back());
-        if (direct.size() > 1 &&
-            remaining + 10.0f < destination.distance(botPos))
-        {
-            LOG_DEBUG("playerbots",
-                      "[TravelFail] no graph route map {} — partial probe: {} pts, {:.0f}y remaining of {:.0f}y",
-                      botPos.GetMapId(), direct.size(), remaining, destination.distance(botPos));
-            return TravelPath(direct);
-        }
-
-        LOG_DEBUG("playerbots",
-                  "[TravelFail] no graph route map {} and probe made no progress ({} pts, {:.0f}y to dest)",
-                  botPos.GetMapId(), direct.size(), destination.distance(botPos));
-    }
-    else if (botPos.GetMapId() == destination.GetMapId())
-        LOG_DEBUG("playerbots",
-                  "[TravelFail] no graph route map {} (probe fallback disabled), {:.0f}y to dest",
-                  botPos.GetMapId(), destination.distance(botPos));
-
-    return path;  // empty
+    return ProbeFallback(botPos, destination, bot, beginPath);
 }
 
 void TravelNodeMap::generateNpcNodes()

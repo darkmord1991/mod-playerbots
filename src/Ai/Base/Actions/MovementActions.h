@@ -135,6 +135,10 @@ class MovementAction : public Action
 public:
     MovementAction(PlayerbotAI* botAI, std::string const name);
 
+    // True if the transport hull is 1 yd or less under or over the feet of the unit. The transport check of
+    // PlayerbotAI also uses it.
+    static bool IsStandingOnTransport(Transport* transport, Unit* unit);
+
 protected:
     // Only with the "debug move" non-combat strategy. Subclasses can override it to add context.
     virtual void EmitDebugMove(char const* method, char const* generator, float x, float y, float z,
@@ -167,6 +171,10 @@ protected:
                           bool react = false);
     bool MoveTo(WorldObject* target, float distance = 0.0f,
                 MovementPriority priority = MovementPriority::MOVEMENT_NORMAL);
+    // MoveTo(path end, exact_waypoint) for a path the caller has just searched from the bot's position, without the
+    // motion master searching it again.
+    bool MoveAlongPath(uint32 mapId, Movement::PointsArray const& path,
+                       MovementPriority priority = MovementPriority::MOVEMENT_NORMAL);
     bool MoveNear(WorldObject* target, float distance = sPlayerbotAIConfig.ContactDistance,
                   MovementPriority priority = MovementPriority::MOVEMENT_NORMAL);
     float GetFollowAngle();
@@ -184,7 +192,7 @@ protected:
     bool CanOverrideMovement(MovementPriority priority);
     bool IsMoveAccepted(float x, float y, float z, MovementPriority priority);
     bool IsWaitingForLastMove(MovementPriority priority);
-    bool IsHoldingAtDockWait() const;
+    bool IsHoldingAtDockWait(uint32* transportEntry = nullptr) const;
     bool Flee(Unit* target);
     void ClearIdleState();
     void UpdateMovementState();
@@ -223,7 +231,6 @@ protected:
     // Transport boarding helpers. FollowAction and the travel plan use them.
     static Transport* GetTransportForPosTolerant(Map* map, WorldObject* ref,
         uint32 phaseMask, float x, float y, float z);
-    static bool IsStandingOnTransport(Transport* transport, Unit* unit);
     static WorldPosition GetLiftFloor(Transport* lift);
     static bool FindBoardingPointOnTransport(Map* map, Transport* transport,
         WorldObject* ref, float refX, float refY, float refZ,
@@ -254,6 +261,9 @@ protected:
     bool HasGroundPath(char const* kind, float x, float y, float z);
     bool IsTransportStopped(Transport* transport);
     WorldPosition GetStopDock(Transport* transport);
+    // A bot under the dock of a lift (in the shaft, or on lower ground beside it) goes up to the dock. dock: the dock
+    // on the path of the bot, or unset. True if the bot was under the dock.
+    bool LeaveLiftShaft(WorldPosition const& liftStop, uint32 entry, WorldPosition dock);
 
 private:
     bool wasMovementRestricted = false;
@@ -270,6 +280,14 @@ private:
     uint32 stopDockSinceMs = 0;
     Position boardTarget;
     bool boardStepping = false;
+    // BoardLift: where the bot stepped off the dock, and if it walks back there after the lift left.
+    Position liftStepFrom;
+    bool liftStepReturning = false;
+    // When the last lift left before the bot got on (getMSTime, 0: never).
+    uint32 liftStepAbortMs = 0;
+    // LeaveLiftShaft: the lift of the last move up to its dock, and when (getMSTime, 0: never).
+    uint32 liftRescueEntry = 0;
+    uint32 liftRescueMs = 0;
 };
 
 class FleeAction : public MovementAction

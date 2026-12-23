@@ -37,6 +37,7 @@ public:
         lastAreaTrigger = other.lastAreaTrigger;
         lastMoveShort = other.lastMoveShort;
         lastPath = other.lastPath;
+        partialPathDest = other.partialPathDest;
         nextTeleport = other.nextTeleport;
         priority = other.priority;
         msTime = other.msTime;
@@ -61,6 +62,8 @@ public:
 
     void setShort(WorldPosition point);
     void setPath(TravelPath path);
+    // True while lastPath is the first part of a route to this destination, and its end is not near the bot.
+    bool IsOnPartialPath(WorldPosition botPos, WorldPosition destination) const;
 
     std::vector<uint32> taxiNodes;
     ObjectGuid taxiMaster;
@@ -72,6 +75,8 @@ public:
     uint32 holdStartMs{0};
     uint32 holdDurationMs{0};
     TravelPath lastPath;
+    // The destination of a lastPath that ends before it. Empty for all other paths.
+    WorldPosition partialPathDest;
     time_t nextTeleport;
     // The entry of the transport that the bot rides during the journey. RideTransport controls the ride
     // while the bot is on it. WaitForTransport clears the entry when the bot leaves the transport. 0 = none.

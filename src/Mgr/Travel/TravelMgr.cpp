@@ -31,6 +31,9 @@
 #include "TransportMgr.h"
 #include "TravelNode.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <iomanip>
 #include <numeric>
 #include <tuple>
@@ -734,10 +737,11 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(WorldPosition startPos
     Movement::PointsArray points = path.GetPath();
     PathType type = path.GetPathType();
 
-    // AC can set NORMAL together with NOT_USING_PATH, NOPATH or SHORT. Each one is a 2-point
-    // BuildShortcut line through the terrain.
+    // AC can set NORMAL together with NOT_USING_PATH or NOPATH. Each one is a 2-point BuildShortcut line through
+    // the terrain. SHORT is such a line only without INCOMPLETE: SetKeepLimitedPath gives both, with real points.
     if (!(type & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE)) ||
-        (type & (PATHFIND_NOT_USING_PATH | PATHFIND_NOPATH | PATHFIND_SHORT)))
+        (type & (PATHFIND_NOT_USING_PATH | PATHFIND_NOPATH | PATHFIND_SHORTCUT)) ||
+        ((type & PATHFIND_SHORT) && !(type & PATHFIND_INCOMPLETE)))
         return {};
 
     std::vector<WorldPosition> retvec = fromPointsArray(points);
@@ -802,7 +806,7 @@ bool WorldPosition::cropPathTo(std::vector<WorldPosition>& path, float maxDistan
 // A sequential series of pathfinding attempts. Returns the complete path and if the patfinder eventually found a way to
 // the destination.
 std::vector<WorldPosition> WorldPosition::getPathFromPath(std::vector<WorldPosition> startPath, Unit* bot,
-                                                          uint8 maxAttempt, PathProbeInfo* info)
+                                                          uint8 maxAttempt, PathProbeInfo* info, bool keepLimited)
 {
     PathProbeInfo localInfo;
     PathProbeInfo& probe = info ? *info : localInfo;
@@ -829,6 +833,23 @@ std::vector<WorldPosition> WorldPosition::getPathFromPath(std::vector<WorldPosit
         path.SetExcludeFlags(NAV_MAGMA | NAV_SLIME | NAV_GROUND_STEEP);
         path.SetNavTerrainCost(NAV_WATER, 5.0f);
     }
+
+    // The node links have no bot. They keep the old rule, so that the saved graph does not change.
+    path.SetKeepLimitedPath(bot && keepLimited);
+
+    // Each step to a far target searches the full node pool, and all steps run in one tick. The bot walks the first
+    // part of the route before the code searches the next part.
+    constexpr uint32 LIMITED_MAX_STEPS = 2;
+    uint32 limitedSteps = 0;
+
+    // A chain can stay at one place until the last attempt: each step ends at the same point, but the height
+    // correction of the path moves this point more than TargetPosRecalcDistance. Each step searches the full
+    // node pool. Thus the chain stops after some steps in sequence that end near an earlier end.
+    // The distance must be less than 5y, because the chain moves in steps of 5y underwater.
+    constexpr float NO_GAIN_DISTANCE = 3.0f;
+    constexpr uint32 NO_GAIN_MAX_STEPS = 3;
+    std::vector<WorldPosition> stepEnds = {currentPos};
+    uint32 noGainSteps = 0;
 
     // Limit the pathfinding attempts
     probe.stop = PathProbeStop::MaxSteps;
@@ -862,9 +883,67 @@ std::vector<WorldPosition> WorldPosition::getPathFromPath(std::vector<WorldPosit
         }
 
         currentPos = subPath.back();
+
+        // The node links have no bot. They keep all attempts, so that the saved graph does not change.
+        if (!bot)
+            continue;
+
+        bool const noGain = std::any_of(stepEnds.begin(), stepEnds.end(),
+                                        [&currentPos](WorldPosition const& end)
+                                        {
+                                            return currentPos.GetExactDistSq(end) <
+                                                   NO_GAIN_DISTANCE * NO_GAIN_DISTANCE;
+                                        });
+        noGainSteps = noGain ? noGainSteps + 1 : 0;
+        if (noGainSteps >= NO_GAIN_MAX_STEPS)
+        {
+            probe.stop = PathProbeStop::NoGain;
+            break;
+        }
+
+        // Only SetKeepLimitedPath lets a step with this type come here. The stop is MaxSteps, set above.
+        if ((probe.lastPathType & PATHFIND_SHORT) && ++limitedSteps >= LIMITED_MAX_STEPS)
+            break;
+
+        stepEnds.push_back(currentPos);
     }
 
     return fullPath;
+}
+
+std::vector<WorldPosition> WorldPosition::getPathFromGroundHeights(WorldPosition startPos, Unit* bot, uint8 maxAttempt,
+                                                                   WorldPosition& groundPos, bool keepLimited)
+{
+    // The height step between the probes: z, z + 8 and z - 8.
+    constexpr float GROUND_PROBE_STEP = 8.0f;
+    // A ground z nearer than this to a z that a probe used before gives the same path.
+    constexpr float GROUND_PROBE_SAME_Z = 0.5f;
+
+    if (!bot || !bot->IsInWorld() || bot->GetMapId() != GetMapId() || startPos.GetMapId() != GetMapId())
+        return {};
+
+    std::array<float, 4> tried = {GetPositionZ()};
+    uint32 triedCount = 1;
+    for (float const offset : {0.0f, GROUND_PROBE_STEP, -GROUND_PROBE_STEP})
+    {
+        float const groundZ = bot->GetMapHeight(GetPositionX(), GetPositionY(), GetPositionZ() + offset);
+        if (groundZ <= INVALID_HEIGHT ||
+            std::any_of(tried.begin(), tried.begin() + triedCount,
+                        [groundZ](float z) { return std::fabs(z - groundZ) < GROUND_PROBE_SAME_Z; }))
+            continue;
+
+        tried[triedCount++] = groundZ;
+
+        WorldPosition ground(GetMapId(), GetPositionX(), GetPositionY(), groundZ, GetOrientation());
+        std::vector<WorldPosition> path = ground.getPathFromPath({startPos}, bot, maxAttempt, nullptr, keepLimited);
+        if (path.size() > 1)
+        {
+            groundPos = ground;
+            return path;
+        }
+    }
+
+    return {};
 }
 
 char const* PathProbeStopName(PathProbeStop stop)
@@ -877,6 +956,8 @@ char const* PathProbeStopName(PathProbeStop stop)
             return "nopath";
         case PathProbeStop::NoProgress:
             return "noprogress";
+        case PathProbeStop::NoGain:
+            return "nogain";
         case PathProbeStop::MaxSteps:
             return "maxsteps";
         case PathProbeStop::NoUnit:
@@ -915,6 +996,15 @@ bool WorldPosition::GetNavMeshOffset(Unit* unit, float& horizontal, float& verti
     horizontal = std::hypot(closest[2] - GetPositionX(), closest[0] - GetPositionY());
     vertical = closest[1] - GetPositionZ();
     return true;
+}
+
+std::string WorldPosition::GetNavMeshOffsetText(Unit* unit) const
+{
+    float horizontal = 0.0f;
+    float vertical = 0.0f;
+    if (!GetNavMeshOffset(unit, horizontal, vertical))
+        return "none";
+    return Acore::StringFormat("{:.1f}/{:.1f}", horizontal, vertical);
 }
 
 bool WorldPosition::GetReachableRandomPointOnGround(Player* bot, float radius, bool randomRange)
@@ -1632,7 +1722,7 @@ bool TravelTarget::isActive()
     if (forced && isTraveling())
         return true;
 
-    if ((statusTime > 0 && startTime + statusTime < getMSTime()))
+    if (statusTime > 0 && getMSTimeDiff(startTime, getMSTime()) > statusTime)
     {
         setStatus(TRAVEL_STATUS_EXPIRED);
         return false;
@@ -3158,7 +3248,8 @@ void TravelMgr::PrepareDestinationCache()
                     490,  // Un'Goro Crater (49-56)
                     AREA_CRYSTALSONG_FOREST,
                     AREA_WINTERGRASP,
-                    4939  // DarkChaos Ruins of Gilneas (map 751): only a Horde bat handler
+                    4939,  // DarkChaos Ruins of Gilneas (map 751): only a Horde bat handler
+                    16925  // DarkChaos Burning Steppes (map 753): only Grimly Singefeather at Chiselgrip, both factions
                 };
                 if (zonesWithoutInnkeeper.count(spawnZone))
                 {
