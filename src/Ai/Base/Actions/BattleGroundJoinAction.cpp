@@ -8,9 +8,12 @@
 #include "ArenaTeam.h"
 #include "ArenaTeamMgr.h"
 #include "BattlegroundMgr.h"
-#include "DCHinterlandTactics.h"  // DarkChaos
+#include "Config.h"
+#include "DCHinterlandQueueBalance.h"  // DarkChaos
+#include "DCHinterlandTactics.h"       // DarkChaos
 #include "Event.h"
 #include "GameTime.h"
+#include "Group.h"
 #include "GroupMgr.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotOperations.h"
@@ -22,6 +25,71 @@
 namespace
 {
     constexpr uint32 BG_JOIN_LOGIN_DELAY_MS = 120 * IN_MILLISECONDS;
+
+    // DarkChaos: HLBG's template and its world DB bracket row admit 71-255, so the level it is built for has to be
+    // its own setting. Read once, like the rest of the playerbots BG keys.
+    bool AboveHinterlandMaxLevel(BattlegroundTypeId bgTypeId, Player const* bot)
+    {
+        if (bgTypeId != BattlegroundTypeId(DC_BATTLEGROUND_HLBG_TYPE_ID))
+            return false;
+
+        static uint32 const maxLevel = sConfigMgr->GetOption<uint32>("Playerbots.RandomBotHLBGMaxLevel", 80);
+        return maxLevel && bot->GetLevel() > maxLevel;
+    }
+
+    bool IsHinterland(BattlegroundTypeId bgTypeId)
+    {
+        return bgTypeId == BattlegroundTypeId(DC_BATTLEGROUND_HLBG_TYPE_ID);
+    }
+
+    // DarkChaos: the classes a queue join brings, the whole group's when it joins as one.
+    std::array<uint32, MAX_CLASSES> JoiningClasses(Player* bot, bool asGroup)
+    {
+        std::array<uint32, MAX_CLASSES> joining{};
+        Group* group = asGroup ? bot->GetGroup() : nullptr;
+        if (!group)
+        {
+            if (bot->getClass() < MAX_CLASSES)
+                ++joining[bot->getClass()];
+            return joining;
+        }
+
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* member = ref->GetSource();
+            if (member && member->getClass() < MAX_CLASSES)
+                ++joining[member->getClass()];
+        }
+        return joining;
+    }
+
+    // DarkChaos: HLBG mirrors the class mix between the teams, see DCHinterlandQueueBalance.h. Only a group's leader
+    // gets here, and a leader joins with the whole group.
+    bool HinterlandClassesFit(Player* bot, TeamId teamId)
+    {
+        std::array<uint32, MAX_CLASSES> const joining = JoiningClasses(bot, bot->GetGroup() != nullptr);
+        DCHinterlandQueue::Balance const& balance = DCHinterlandQueue::Balance::Instance();
+        TeamId const otherTeam = teamId == TEAM_ALLIANCE ? TEAM_HORDE : TEAM_ALLIANCE;
+        for (uint8 playerClass = 0; playerClass < MAX_CLASSES; ++playerClass)
+        {
+            if (joining[playerClass] &&
+                !DCHinterlandQueue::ClassFits(balance.Count(teamId, playerClass), balance.Count(otherTeam, playerClass),
+                                              joining[playerClass]))
+                return false;
+        }
+        return true;
+    }
+
+    // Whether the bot fills its BG team. In HLBG it also has to fit the class mix, unless the team has stalled.
+    bool FillsTeam(Player* bot, BattlegroundTypeId bgTypeId, TeamId teamId, uint32 teamCount, uint32 demandedSlots)
+    {
+        bool const teamShort = teamCount < demandedSlots;
+        if (!IsHinterland(bgTypeId))
+            return teamShort;
+
+        bool const relaxed = DCHinterlandQueue::Balance::Instance().Relaxed(teamId, teamCount, teamShort);
+        return teamShort && (relaxed || HinterlandClassesFit(bot, teamId));
+    }
 }
 
 bool BGJoinAction::Execute(Event /*event*/)
@@ -232,6 +300,9 @@ bool BGJoinAction::canJoinBg(BattlegroundQueueTypeId queueTypeId, BattlegroundBr
     if (bracket_temp != bracketId)
         return false;
 
+    if (AboveHinterlandMaxLevel(bgTypeId, bot))
+        return false;
+
     return true;
 }
 
@@ -309,18 +380,9 @@ bool BGJoinAction::shouldJoinBg(BattlegroundQueueTypeId queueTypeId, Battlegroun
     uint32 demandedSlots =
         sRandomPlayerbotMgr.BattlegroundData[queueTypeId][bracketId].DemandedBgSlotsPerTeam(TeamSize, teamId);
 
-    if (teamId == TEAM_ALLIANCE)
-    {
-        if ((bgAllianceBotCount + bgAlliancePlayerCount) < demandedSlots)
-            return true;
-    }
-    else
-    {
-        if ((bgHordeBotCount + bgHordePlayerCount) < demandedSlots)
-            return true;
-    }
-
-    return false;
+    uint32 const teamCount = teamId == TEAM_ALLIANCE ? bgAllianceBotCount + bgAlliancePlayerCount
+                                                     : bgHordeBotCount + bgHordePlayerCount;
+    return FillsTeam(bot, bgTypeId, teamId, teamCount, demandedSlots);  // DarkChaos
 }
 
 bool BGJoinAction::isUseful()
@@ -425,6 +487,9 @@ bool BGJoinAction::JoinQueue(uint32 type)
 
     // check bg req level
     if (!bot->GetBGAccessByLevel(bgTypeId))
+        return false;
+
+    if (AboveHinterlandMaxLevel(bgTypeId, bot))
         return false;
 
     // get BG MapId
@@ -551,6 +616,15 @@ bool BGJoinAction::JoinQueue(uint32 type)
                 bot->GetGroup()->GetMembersCount();
     }
 
+    // DarkChaos: counted now so bots deciding before the next CheckBgQueue recount see this join.
+    if (!isArena && IsHinterland(bgTypeId))
+    {
+        std::array<uint32, MAX_CLASSES> const joining = JoiningClasses(bot, joinAsGroup);
+        for (uint8 playerClass = 0; playerClass < MAX_CLASSES; ++playerClass)
+            if (joining[playerClass])
+                DCHinterlandQueue::Balance::Instance().Add(teamId, playerClass, joining[playerClass]);
+    }
+
     botAI->GetAiObjectContext()->GetValue<uint32>("bg type")->Set(0);
 
     WorldPacket* packet = nullptr;
@@ -644,18 +718,9 @@ bool FreeBGJoinAction::shouldJoinBg(BattlegroundQueueTypeId queueTypeId, Battleg
     uint32 demandedSlots =
         sRandomPlayerbotMgr.BattlegroundData[queueTypeId][bracketId].DemandedBgSlotsPerTeam(TeamSize, teamId);
 
-    if (teamId == TEAM_ALLIANCE)
-    {
-        if ((bgAllianceBotCount + bgAlliancePlayerCount) < demandedSlots)
-            return true;
-    }
-    else
-    {
-        if ((bgHordeBotCount + bgHordePlayerCount) < demandedSlots)
-            return true;
-    }
-
-    return false;
+    uint32 const teamCount = teamId == TEAM_ALLIANCE ? bgAllianceBotCount + bgAlliancePlayerCount
+                                                     : bgHordeBotCount + bgHordePlayerCount;
+    return FillsTeam(bot, bgTypeId, teamId, teamCount, demandedSlots);  // DarkChaos
 }
 
 bool BGLeaveAction::Execute(Event /*event*/)

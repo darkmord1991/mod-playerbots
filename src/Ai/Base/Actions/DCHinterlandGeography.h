@@ -52,8 +52,13 @@ namespace DCHinterland
     // not path to during the prep phase.
     inline constexpr Point HORDE_STAGING = { -628.484f, -4684.51f, 5.144f, "the Horde base" };
 
+    // A landmark only: it is 536yd of navmesh from the Alliance graveyard (1725) and 375yd from the Horde one (1724),
+    // so a lane through it hands Horde every reinforcement race.
     inline constexpr Point MID_NORTH = { -370.0f, -4428.0f, 12.5f, "the north outpost" };
-    inline constexpr Point MID_CENTER = { -315.0f, -4510.0f, 12.5f, "the middle" };
+    // The one midfield node. Equal walks (385yd from 1725, 383yd from 1724) gave Alliance 41 of 62 bot matches,
+    // so it sits a little toward Horde: navmesh routes 389yd from the Alliance graveyard (1725), 372yd from the
+    // Horde one (1724).
+    inline constexpr Point MID_CENTER = { -309.0f, -4517.5f, 13.4f, "the middle" };
 
     struct SideView
     {

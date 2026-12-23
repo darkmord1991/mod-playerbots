@@ -369,13 +369,11 @@ namespace
     {
         DCHinterland::SideView const side = DCHinterland::GetSideView(teamId);
 
-        switch (urand(0, 3))
+        switch (urand(0, 2))
         {
             case 0:
                 return DCHinterland::MID_CENTER.name;
             case 1:
-                return DCHinterland::MID_NORTH.name;
-            case 2:
                 return side.enemyCamp.name;
             default:
                 return side.ownCamp.name;

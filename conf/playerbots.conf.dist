@@ -1989,7 +1989,7 @@ Playerbots.RandomBotAutoJoinBG = 0
 #   - Alterac Valley   (AV): 0=51-60, 1=61-70, 2=71-79, 3=80                                        (Default: 3)
 #   - Eye of the Storm (EY): 0=61-69, 1=70-79, 2=80                                                 (Default: 2)
 #   - Isle of Conquest (IC): 0=71-79, 1=80                                                          (Default: 1)
-#   - Hinterland BG  (HLBG): 0=71-80 (battleground_template admits level 80+ only)                  (Default: 0)
+#   - Hinterland BG  (HLBG): 0 (bots: level 80 up to RandomBotHLBGMaxLevel)                       (Default: 0)
 # - Multiple BG brackets can be specified as a comma-separated list (e.g., "0,2,5"). Not applicable for Rated Arena.
 #   - Rated Arena:           0=10-14, 1=15-19, 2=20-24, ..., 13=75-79, 14=80-84                     (Default: 14)
 #
@@ -2003,11 +2003,12 @@ Playerbots.RandomBotAutoJoinBG = 0
 #
 # Hinterland BG (Dark Chaos custom, map 1411):
 # - Off by default (RandomBotAutoJoinBGHLBGCount = 0): bots then only fill an HLBG queue a real player opened.
-# - It has a single bracket, 0. The PvPDifficulty range is 71-80, but battleground_template starts at level 80,
-#   and every level above 80 falls into that same bracket, so any bot of level 80 or higher is eligible.
+# - It has a single bracket, 0. battleground_template starts at level 80 and the world DB's pvpdifficulty_dbc
+#   row stretches the bracket to 255, so the core admits every level from 80 up. RandomBotHLBGMaxLevel caps
+#   which bots queue (real players are not affected): 80, the level HLBG is built for, by default.
 # - Count N keeps N matches going: while fewer than N HLBG instances hold bots, a queue is opened and bots of
-#   each faction queue until that side has MaxPlayersPerTeam (10) queued or inside. That takes up to 20 level
-#   80+ bots per match, and matches already running are topped back up the same way.
+#   each faction queue until that side has battleground_template.MaxPlayersPerTeam queued or inside. At 40 a
+#   side that takes 80 level 80 bots per match, and matches already running are topped back up the same way.
 
 # Battleground bracket range possibilities:
 # Playerbots.RandomBotAutoJoinWSBrackets = 0,1,2,3,4,5,6,7
@@ -2030,6 +2031,10 @@ Playerbots.RandomBotAutoJoinBGAVCount = 0
 Playerbots.RandomBotAutoJoinBGEYCount = 1
 Playerbots.RandomBotAutoJoinBGICCount = 0
 Playerbots.RandomBotAutoJoinBGHLBGCount = 0
+
+# Highest level a bot queues for Hinterland BG at, whether a player or auto-join opened the queue. 0 = no cap.
+# Default: 80
+Playerbots.RandomBotHLBGMaxLevel = 80
 
 # Arena bracket (single bracket only):
 # Custom code changes are required for lower-level arena brackets to function properly.
@@ -3157,15 +3162,15 @@ Playerbots.DCItemUpgrade.CurrencyReserve = 0
 # 14, map 1411). The core registers it in BattlegroundMgr's queue tables, so the
 # ordinary bot BG scan picks it up and Playerbots.RandomBotJoinBG governs it
 # like any other bracket. By default bots only fill an HLBG queue once a real
-# player is queued for it, up to MaxPlayersPerTeam (10) a side.
+# player is queued for it, up to battleground_template.MaxPlayersPerTeam a side.
 #
 # To let bots start HLBG matches on their own, set Playerbots.RandomBotAutoJoinBG
 # = 1 and raise Playerbots.RandomBotAutoJoinBGHLBGCount above 0 (both in the
 # BATTLEGROUNDS & ARENAS & PVP section; it is 0, i.e. off, by default). HLBG has
-# one bracket, 0 (Playerbots.RandomBotAutoJoinHLBGBrackets = 0). Its PvPDifficulty
-# range is 71-80, but battleground_template starts at level 80, so only bots of
-# level 80 or higher take part. Auto-join, like every other battleground, waits
-# until all random bots have logged in.
+# one bracket, 0 (Playerbots.RandomBotAutoJoinHLBGBrackets = 0). The core admits
+# level 80 and up; Playerbots.RandomBotHLBGMaxLevel (80) caps which bots take
+# part. Auto-join, like every other battleground, waits until all random bots
+# have logged in.
 #
 # What this block controls is what a bot does after the port. HLBG has no
 # flags, no capturable nodes and no graveyard ownership -- both teams start

@@ -16,17 +16,18 @@ namespace
 {
     using DCHinterland::Point;
 
-    // Both lanes sweep both midfield outposts, in opposite order, so the two
-    // teams meet in the middle rather than sliding past each other on parallel
-    // tracks - which is exactly what the random roaming produced.
+    // Both lanes run through the same midfield node, so the two teams meet there
+    // rather than sliding past each other on parallel tracks. The north outpost is
+    // 43% further for Alliance, and Horde won about 62% of bot matches while the
+    // lanes used it; MID_CENTER's comment has the walk from each graveyard.
     constexpr Point const ALLIANCE_LANE[] = {
-        DCHinterland::ALLIANCE_LINE, DCHinterland::MID_CENTER, DCHinterland::MID_NORTH,
-        DCHinterland::HORDE_LINE,    DCHinterland::HORDE_CAMP, DCHinterland::HORDE_BOSS,
+        DCHinterland::ALLIANCE_LINE, DCHinterland::MID_CENTER, DCHinterland::HORDE_LINE,
+        DCHinterland::HORDE_CAMP,    DCHinterland::HORDE_BOSS,
     };
 
     constexpr Point const HORDE_LANE[] = {
-        DCHinterland::HORDE_LINE,    DCHinterland::MID_NORTH,     DCHinterland::MID_CENTER,
-        DCHinterland::ALLIANCE_LINE, DCHinterland::ALLIANCE_CAMP, DCHinterland::ALLIANCE_BOSS,
+        DCHinterland::HORDE_LINE,    DCHinterland::MID_CENTER,    DCHinterland::ALLIANCE_LINE,
+        DCHinterland::ALLIANCE_CAMP, DCHinterland::ALLIANCE_BOSS,
     };
 
     static_assert(std::size(ALLIANCE_LANE) == std::size(HORDE_LANE), "lanes must be the same length");

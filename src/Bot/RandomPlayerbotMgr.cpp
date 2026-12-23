@@ -20,6 +20,7 @@
 #include "DBCStores.h"
 #include "DBCStructure.h"
 #include "DCBotMythicRun.h"  // DarkChaos
+#include "DCHinterlandQueueBalance.h"  // DarkChaos
 #include "DCHinterlandTactics.h"  // DarkChaos
 #include "DatabaseEnv.h"
 #include "Define.h"
@@ -1201,6 +1202,13 @@ void RandomPlayerbotMgr::CheckBgQueue()
         }
     }
 
+    // DarkChaos: Hinterland BG. Its queue type has no SharedDefines enumerator, and BATTLEGROUND_QUEUE_HLBG is
+    // defined in the scripts library, which modules do not link - so resolve it through the core's own
+    // battleground-to-queue table (queue type 14).
+    BattlegroundQueueTypeId const hlbgQueueTypeId =
+        BattlegroundMgr::BGQueueTypeId(BattlegroundTypeId(DC_BATTLEGROUND_HLBG_TYPE_ID), 0);
+    DCHinterlandQueue::ClassCounts hlbgClasses{};  // see DCHinterlandQueueBalance.h
+
     // A participant may level past the queue's bracket while waiting or inside the match.
     // Use the bracket assigned by the queue or the instance, never their current level.
     auto getQueueBracket = [&](Player* participant, Battleground* bg, uint8 slot,
@@ -1276,6 +1284,9 @@ void RandomPlayerbotMgr::CheckBgQueue()
                     BattlegroundData[queueTypeId][bracketId].bgAlliancePlayerCount++;
                 else
                     BattlegroundData[queueTypeId][bracketId].bgHordePlayerCount++;
+
+                if (queueTypeId == hlbgQueueTypeId && DCHinterlandQueue::ValidSlot(teamId, player->getClass()))
+                    ++hlbgClasses[teamId][player->getClass()];
 
                 // If a player has joined the BG, update the instance count in BattlegroundData (for consistency)
                 if (player->InBattleground() && player->GetCurrentBattlegroundQueueSlot() == queueType)
@@ -1368,6 +1379,9 @@ void RandomPlayerbotMgr::CheckBgQueue()
                     BattlegroundData[queueTypeId][bracketId].bgAllianceBotCount++;
                 else
                     BattlegroundData[queueTypeId][bracketId].bgHordeBotCount++;
+
+                if (queueTypeId == hlbgQueueTypeId && DCHinterlandQueue::ValidSlot(teamId, bot->getClass()))
+                    ++hlbgClasses[teamId][bot->getClass()];
             }
 
             if (bot->InBattleground() && bot->GetCurrentBattlegroundQueueSlot() == queueType)
@@ -1498,14 +1512,15 @@ void RandomPlayerbotMgr::CheckBgQueue()
         updateBGInstanceCount(BATTLEGROUND_QUEUE_AB, abBrackets, randomBotAutoJoinBGABCount);
         updateBGInstanceCount(BATTLEGROUND_QUEUE_WS, wsBrackets, randomBotAutoJoinBGWSCount);
 
-        // DarkChaos: Hinterland BG. Its queue type has no SharedDefines enumerator, and BATTLEGROUND_QUEUE_HLBG is
-        // defined in the scripts library, which modules do not link - so resolve it through the core's own
-        // battleground-to-queue table (queue type 14). Count 0 (the default) leaves the queue untouched.
-        BattlegroundQueueTypeId const hlbgQueueTypeId =
-            BattlegroundMgr::BGQueueTypeId(BattlegroundTypeId(DC_BATTLEGROUND_HLBG_TYPE_ID), 0);
+        // DarkChaos: Hinterland BG, queue type resolved at the top. Count 0 (the default) leaves the queue untouched.
         if (hlbgQueueTypeId != BATTLEGROUND_QUEUE_NONE)
             updateBGInstanceCount(hlbgQueueTypeId, hlbgBrackets, randomBotAutoJoinBGHLBGCount);
     }
+
+    // DarkChaos: the recount replaces what JoinQueue added since the last check, see DCHinterlandQueueBalance.h
+    DCHinterlandQueue::Balance::Instance().Store(hlbgClasses);
+    if (std::string const mix = DCHinterlandQueue::Describe(hlbgClasses); !mix.empty())
+        LOG_INFO("playerbots", "BG:HLBG class mix A/H: {}", mix);
 
     LogBattlegroundInfo();
 }
