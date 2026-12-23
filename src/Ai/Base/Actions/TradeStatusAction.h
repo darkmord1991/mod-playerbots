@@ -21,6 +21,8 @@ public:
 
 private:
     void BeginTrade();
+    bool GiftAllowed(Player* trader, uint32 status);
+    bool GiftTrade(Player* trader, uint32 status);
     void CancelTrade();
     bool CheckTrade();
     int32 CalculateCost(Player* player, bool sell);

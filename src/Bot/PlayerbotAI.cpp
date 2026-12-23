@@ -3798,20 +3798,37 @@ bool PlayerbotAI::SayToGuild(std::string const& msg)
         return false;
     }
 
-    if (bot->GetGuildId())
+    if (!bot->GetGuildId())
+        return false;
+
+    Guild* guild = sGuildMgr->GetGuildById(bot->GetGuildId());
+    if (!guild || !guild->HasRankRight(bot, GR_RIGHT_GCHATSPEAK))
+        return false;
+
+    // A bot's guild chat goes to the guild's real players only; Guild::BroadcastToGuild sent it to every online
+    // member. In DC's newcomer guilds (about 2,000 bots online in each) every bot message reached every bot, each ran
+    // the packet hooks and HearChat on it, and one in about twenty answered in guild chat, which kept a bot-to-bot
+    // chat loop going (R9 at 4,000 bots: at least 5.3% of map-thread time inside the broadcast). Those bot-to-bot
+    // replies are what this drops; a real player's guild chat still reaches every bot (core broadcast), so bots still
+    // answer real players. With no real player of the guild online nobody reads it; the bot still counts as having
+    // spoken, as before.
+    std::vector<ObjectGuid> const listeners = PlayerbotGuildMgr::instance().GetOnlineRealMembers(guild->GetId());
+    if (listeners.empty())
+        return true;
+
+    WorldPacket data;
+    ChatHandler::BuildChatPacket(data, CHAT_MSG_GUILD, LANG_UNIVERSAL, bot, nullptr, msg);
+    for (ObjectGuid const& guid : listeners)
     {
-        if (Guild* guild = sGuildMgr->GetGuildById(bot->GetGuildId()))
-        {
-            if (!guild->HasRankRight(bot, GR_RIGHT_GCHATSPEAK))
-            {
-                return false;
-            }
-            guild->BroadcastToGuild(bot->GetSession(), false, msg.c_str(), LANG_UNIVERSAL);
-            return true;
-        }
+        // The list drops leavers only once a second: the player must still be connected and in this guild. Connected,
+        // not in the world, as Guild::Member::FindPlayer: a loading screen gets the message too.
+        Player* player = ObjectAccessor::FindConnectedPlayer(guid);
+        if (player && player->GetGuildId() == guild->GetId() && guild->HasRankRight(player, GR_RIGHT_GCHATLISTEN) &&
+            !player->GetSocial()->HasIgnore(bot->GetGUID()))
+            player->SendDirectMessage(&data);
     }
 
-    return false;
+    return true;
 }
 
 bool PlayerbotAI::SayToWorld(std::string const& msg)

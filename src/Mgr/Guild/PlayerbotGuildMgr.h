@@ -8,8 +8,12 @@
 #define PLAYERBOTS_PLAYERBOTGUILDMGR_H
 
 #include "Guild.h"
+#include "ObjectGuid.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
+#include <mutex>
+#include <unordered_map>
+#include <vector>
 
 class PlayerbotGuildMgr
 {
@@ -32,6 +36,14 @@ public:
     void DeleteRandomBotGuilds();
     bool IsRealGuild(uint32 guildId);
     bool IsRealGuild(Player* bot);
+
+    // The connected real (non-bot) players of every guild. A bot's guild chat goes to these players only
+    // (PlayerbotAI::SayToGuild), so it never needs to walk a guild's member list. A player is added the moment they
+    // log in or join (AddOnlineRealMember); the world thread rebuilds the whole list once a second to drop the ones
+    // who left, and the sender checks each player again anyway.
+    void UpdateOnlineRealMembers(uint32 diff);
+    void AddOnlineRealMember(uint32 guildId, ObjectGuid guid);
+    std::vector<ObjectGuid> GetOnlineRealMembers(uint32 guildId) const;
 
 private:
     PlayerbotGuildMgr() = default;
@@ -56,6 +68,11 @@ private:
     };
     std::unordered_map<uint32 , GuildCache> _guildCache;
     std::vector<std::string> _shuffled_guild_keys;
+
+    mutable std::mutex _onlineRealMembersLock;
+    std::unordered_map<uint32, std::vector<ObjectGuid>> _onlineRealMembers; // guild id -> its real players online
+    uint32 _onlineRealMembersTimer = 0;
+    uint32 _onlineRealMembersAdds = 0; // AddOnlineRealMember calls, so a rebuild never drops one made meanwhile
 };
 
 void PlayerBotsGuildValidationScript();

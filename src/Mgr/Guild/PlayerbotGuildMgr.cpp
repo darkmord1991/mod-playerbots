@@ -9,10 +9,14 @@
 #include "DatabaseEnv.h"
 #include "Guild.h"
 #include "GuildMgr.h"
+#include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAIConfig.h"
 #include "RandomPlayerbotFactory.h"
 #include "ScriptMgr.h"
+#include "WorldSession.h"
+#include <algorithm>
+#include <shared_mutex>
 
 void PlayerbotGuildMgr::Init()
 {
@@ -288,6 +292,66 @@ bool PlayerbotGuildMgr::IsRealGuild(uint32 guildId)
     return it->second.hasRealPlayer;
 }
 
+void PlayerbotGuildMgr::UpdateOnlineRealMembers(uint32 diff)
+{
+    _onlineRealMembersTimer += diff;
+    if (_onlineRealMembersTimer < IN_MILLISECONDS)
+        return;
+
+    uint32 addsBefore;
+    {
+        std::lock_guard<std::mutex> lock(_onlineRealMembersLock);
+        addsBefore = _onlineRealMembersAdds;
+    }
+
+    // Built outside the lock readers take: the world thread walks every player here, the map threads only copy one
+    // guild's short list per bot guild message. Every connected player counts, in the world or not (a loading screen):
+    // Guild::BroadcastToGuild reached them all.
+    std::unordered_map<uint32, std::vector<ObjectGuid>> members;
+    {
+        std::shared_lock<std::shared_mutex> lock(*HashMapHolder<Player>::GetLock());
+        for (auto const& [guid, player] : ObjectAccessor::GetPlayers())
+        {
+            if (!player)
+                continue;
+
+            WorldSession const* session = player->GetSession();
+            if (!session || session->IsBot())
+                continue;
+
+            if (uint32 const guildId = player->GetGuildId())
+                members[guildId].push_back(guid);
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(_onlineRealMembersLock);
+    // A player added while this list was built may be missing from it: keep the current list and build again
+    if (_onlineRealMembersAdds != addsBefore)
+        return;
+
+    _onlineRealMembers.swap(members);
+    _onlineRealMembersTimer = 0;
+}
+
+void PlayerbotGuildMgr::AddOnlineRealMember(uint32 guildId, ObjectGuid guid)
+{
+    if (!guildId)
+        return;
+
+    std::lock_guard<std::mutex> lock(_onlineRealMembersLock);
+    ++_onlineRealMembersAdds;
+    std::vector<ObjectGuid>& members = _onlineRealMembers[guildId];
+    if (std::find(members.begin(), members.end(), guid) == members.end())
+        members.push_back(guid);
+}
+
+std::vector<ObjectGuid> PlayerbotGuildMgr::GetOnlineRealMembers(uint32 guildId) const
+{
+    std::lock_guard<std::mutex> lock(_onlineRealMembersLock);
+    auto const itr = _onlineRealMembers.find(guildId);
+    return itr != _onlineRealMembers.end() ? itr->second : std::vector<ObjectGuid>();
+}
+
 class BotGuildCacheWorldScript : public WorldScript
 {
     public:
@@ -296,6 +360,8 @@ class BotGuildCacheWorldScript : public WorldScript
 
         void OnUpdate(uint32 diff) override
         {
+            PlayerbotGuildMgr::instance().UpdateOnlineRealMembers(diff);
+
             _validateTimer += diff;
 
             if (_validateTimer >= _validateInterval) // Validate every hour
@@ -311,7 +377,35 @@ class BotGuildCacheWorldScript : public WorldScript
         uint32 _validateTimer;
 };
 
+// A real player who logs in or joins a guild hears bots' guild chat from that moment, as with the member walk of
+// Guild::BroadcastToGuild, not only after the next rebuild.
+class BotGuildRealMemberLoginScript : public PlayerScript
+{
+public:
+    BotGuildRealMemberLoginScript() : PlayerScript("BotGuildRealMemberLoginScript", {PLAYERHOOK_ON_LOGIN}) {}
+
+    void OnPlayerLogin(Player* player) override
+    {
+        if (player && player->GetSession() && !player->GetSession()->IsBot())
+            PlayerbotGuildMgr::instance().AddOnlineRealMember(player->GetGuildId(), player->GetGUID());
+    }
+};
+
+class BotGuildRealMemberJoinScript : public GuildScript
+{
+public:
+    BotGuildRealMemberJoinScript() : GuildScript("BotGuildRealMemberJoinScript", {GUILDHOOK_ON_ADD_MEMBER}) {}
+
+    void OnAddMember(Guild* guild, Player* player, uint8& /*plRank*/) override
+    {
+        if (guild && player && player->GetSession() && !player->GetSession()->IsBot())
+            PlayerbotGuildMgr::instance().AddOnlineRealMember(guild->GetId(), player->GetGUID());
+    }
+};
+
 void PlayerBotsGuildValidationScript()
 {
     new BotGuildCacheWorldScript();
+    new BotGuildRealMemberLoginScript();
+    new BotGuildRealMemberJoinScript();
 }

@@ -8,6 +8,7 @@
 #include "AiObjectContext.h"
 #include "CraftValue.h"
 #include "Event.h"
+#include "GameTime.h"
 #include "GuildTaskMgr.h"
 #include "ItemUsageValue.h"
 #include "ItemVisitors.h"
@@ -18,6 +19,31 @@
 #include "RandomPlayerbotMgr.h"
 #include "SetCraftAction.h"
 #include "TradeAction.h"
+
+#include <algorithm>
+#include <mutex>
+#include <unordered_map>
+
+namespace
+{
+// One gift window per player every GIFT_GAP_SECONDS, across all bots.
+constexpr uint32 GIFT_GAP_SECONDS = 10;
+std::mutex giftPaceLock;
+std::unordered_map<uint64, uint32> giftWindowAt;
+
+bool TakeGiftWindow(ObjectGuid player)
+{
+    uint32 const now = std::max<uint32>(1, uint32(GameTime::GetGameTime().count()));
+    std::lock_guard<std::mutex> lock(giftPaceLock);
+    auto const found = giftWindowAt.find(player.GetRawValue());
+    if (found != giftWindowAt.end() && now - found->second < GIFT_GAP_SECONDS)
+        return false;
+    if (giftWindowAt.size() >= 4096)
+        giftWindowAt.clear();
+    giftWindowAt[player.GetRawValue()] = now;
+    return true;
+}
+}
 
 bool TradeStatusAction::Execute(Event event)
 {
@@ -39,6 +65,15 @@ bool TradeStatusAction::Execute(Event event)
     if (trader != master && traderIsGameClientPlayer &&
         (!bot->GetGroup() || !bot->GetGroup()->IsMember(trader->GetGUID())))
     {
+        // A random bot takes such a player's gift, giving nothing back.
+        WorldPacket packet(event.getPacket());
+        packet.rpos(0);
+        uint32 giftStatus = 0;
+        if (packet.size() >= 4)
+            packet >> giftStatus;
+        if (GiftAllowed(trader, giftStatus))
+            return GiftTrade(trader, giftStatus);
+
         bot->Whisper(PlayerbotTextMgr::instance().GetBotTextOrDefault(
                          "trade_busy_now", "I'm kind of busy now", {}),
                      LANG_UNIVERSAL, trader);
@@ -143,6 +178,67 @@ bool TradeStatusAction::Execute(Event event)
         return true;
     }
     return false;
+}
+
+// A stranger's trade with a random bot may be a gift (SquidBots 75f7dcd6, Zyth45): bot trading on, not in an instance
+// (dungeon, raid, battleground, arena), and for the opening status also out of combat and paced per player.
+bool TradeStatusAction::GiftAllowed(Player* trader, uint32 status)
+{
+    if (!sPlayerbotAIConfig.EnableRandomBotTrading || !sRandomPlayerbotMgr.IsRandomBot(bot) || !bot->GetMap() ||
+        bot->GetMap()->Instanceable())
+        return false;
+    if (status != TRADE_STATUS_BEGIN_TRADE)
+        return true;
+    return !bot->IsInCombat() && TakeGiftWindow(trader->GetGUID());
+}
+
+// The gift's trade: the window opens; the bot accepts only after the player did, only when its own side is empty (no
+// item in any slot, not a copper) and the player's is not, then thanks the player. "equip upgrades packet action" runs
+// on the same status and puts on an upgrade.
+bool TradeStatusAction::GiftTrade(Player* trader, uint32 status)
+{
+    if (status == TRADE_STATUS_BEGIN_TRADE)
+    {
+        if (!bot->HasInArc(CAST_ANGLE_IN_FRONT, trader, sPlayerbotAIConfig.SightDistance))
+            bot->SetFacingToObject(trader);
+        WorldPacket p;
+        bot->GetSession()->HandleBeginTradeOpcode(p);
+        return true;
+    }
+
+    TradeData* mine = bot->GetTradeData();
+    TradeData* his = trader->GetTradeData();
+    if (!mine || !his)
+        return false;
+    if (status != TRADE_STATUS_TRADE_ACCEPT && !(status == TRADE_STATUS_BACK_TO_TRADE && his->IsAccepted()))
+        return false;
+
+    uint32 botItems = 0;
+    uint32 giftItems = 0;
+    for (uint32 slot = 0; slot < TRADE_SLOT_COUNT; ++slot)  // the bot's not-traded slot too
+    {
+        if (mine->GetItem(TradeSlots(slot)))
+            ++botItems;
+        if (slot < TRADE_SLOT_TRADED_COUNT && his->GetItem(TradeSlots(slot)))
+            ++giftItems;
+    }
+    if (botItems || mine->GetMoney() || (!giftItems && !his->GetMoney()))
+    {
+        CancelTrade();
+        return false;
+    }
+
+    WorldPacket p;
+    // The core counts an accept only when it echoes the partner's current offer version.
+    p << his->GetServerStateIndex();
+    bot->GetSession()->HandleAcceptTradeOpcode(p);
+    if (bot->GetTradeData())  // not done: the core told the player why (bags full, too much gold)
+        return false;
+
+    bot->Whisper(PlayerbotTextMgr::instance().GetBotTextOrDefault("trade_thank_you_player", "Thank you %player",
+                                                                  {{"%player", trader->GetName()}}),
+                 LANG_UNIVERSAL, trader);
+    return true;
 }
 
 void TradeStatusAction::BeginTrade()
