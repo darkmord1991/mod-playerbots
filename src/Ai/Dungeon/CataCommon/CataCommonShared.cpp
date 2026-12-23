@@ -13,6 +13,7 @@
 #include "Player.h"
 #include "Playerbots.h"
 #include "SpellAuras.h"
+#include "SpellMgr.h"
 
 namespace
 {
@@ -239,11 +240,12 @@ ObjectGuid FindRunOutBossGuid(Player* bot)
         if (!boss)
             continue;
 
-        if (rule.castSpell && boss->FindCurrentSpellBySpellId(rule.castSpell))
+        // On Heroic and Mythic the boss casts the difficulty's version of the spell.
+        if (rule.castSpell && boss->FindCurrentSpellBySpellId(sSpellMgr->GetSpellIdForDifficulty(rule.castSpell, boss)))
             return boss->GetGUID();
 
         if (rule.warnAura)
-            if (Aura const* aura = boss->GetAura(rule.warnAura))
+            if (Aura const* aura = boss->GetAura(sSpellMgr->GetSpellIdForDifficulty(rule.warnAura, boss)))
                 if (aura->GetDuration() <= rule.warnMs)
                     return boss->GetGUID();
     }

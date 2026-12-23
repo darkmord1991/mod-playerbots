@@ -14,10 +14,11 @@
 
 namespace
 {
-// Movement that is not one of the encounter moves.
+// Movement that is not one of the encounter moves. An AttackAction is a MovementAction that only picks the target: the
+// bot still needs one, for its spells and for the time after the move.
 bool IsOtherMovement(Action* action)
 {
-    if (dynamic_cast<VPMovementAction*>(action))
+    if (dynamic_cast<VPMovementAction*>(action) || dynamic_cast<AttackAction*>(action))
         return false;
 
     return dynamic_cast<MovementAction*>(action) || dynamic_cast<CastReachTargetSpellAction*>(action);
