@@ -8,6 +8,7 @@
 #include "Aq40ValueContext.h"
 #include "BTValueContext.h"
 #include "CataCommonValueContext.h"
+#include "MopCommonValueContext.h"
 #include "GDValueContext.h"
 #include "GruulValueContext.h"
 #include "HyjalValueContext.h"
@@ -45,4 +46,5 @@ void AiObjectContext::BuildSharedValueContexts(
     valueContexts.Add(new WotlkDungeonGDValueContext());
     valueContexts.Add(new CataDungeonVPValueContext());
     valueContexts.Add(new CataDungeonCommonValueContext());
+    valueContexts.Add(new MopDungeonCommonValueContext());
 }

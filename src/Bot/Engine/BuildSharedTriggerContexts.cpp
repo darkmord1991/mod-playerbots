@@ -10,6 +10,7 @@
 #include "BTTriggerContext.h"
 #include "BWLTriggerContext.h"
 #include "CataDungeonTriggerContext.h"
+#include "MopCommonTriggerContext.h"
 #include "ChatTriggerContext.h"
 #include "EoETriggerContext.h"
 #include "GruulTriggerContext.h"
@@ -85,4 +86,5 @@ void AiObjectContext::BuildSharedTriggerContexts(
     triggerContexts.Add(new WotlkDungeonToCTriggerContext());
     triggerContexts.Add(new CataDungeonVPTriggerContext());
     triggerContexts.Add(new CataDungeonCommonTriggerContext());
+    triggerContexts.Add(new MopDungeonCommonTriggerContext());
 }

@@ -11,6 +11,7 @@
 #include "BTActionContext.h"
 #include "BWLActionContext.h"
 #include "CataDungeonActionContext.h"
+#include "MopCommonActionContext.h"
 #include "ChatActionContext.h"
 #include "EoEActionContext.h"
 #include "GruulActionContext.h"
@@ -85,4 +86,5 @@ void AiObjectContext::BuildSharedActionContexts(
     actionContexts.Add(new WotlkDungeonToCActionContext());
     actionContexts.Add(new CataDungeonVPActionContext());
     actionContexts.Add(new CataDungeonCommonActionContext());
+    actionContexts.Add(new MopDungeonCommonActionContext());
 }

@@ -1,0 +1,213 @@
+/*
+ * This file is part of the mod-playerbots module for AzerothCore. See AUTHORS file for Copyright
+ * information; released under GNU GPL v2 license, redistribute/modify under version 2 of the License,
+ * or (at your option) any later version.
+ */
+
+#ifndef PLAYERBOTS_MOPDUNGEONRULES_H
+#define PLAYERBOTS_MOPDUNGEONRULES_H
+
+#include <array>
+#include <span>
+
+#include "Define.h"
+#include "Position.h"
+
+class Player;
+
+// Rule tables for the DarkChaos Mists of Pandaria dungeon ports. One file per dungeon in Rules/ holds the rows; the
+// strategies `mop-*` share the triggers and actions of MopCommon and read the rows of the bot's map. The ids come from
+// src/server/scripts/DC/Pandaria/<Dungeon>; keep them in step.
+namespace MopDungeonBots
+{
+enum RoleMask : uint8
+{
+    ROLE_TANK = 0x1,
+    ROLE_HEALER = 0x2,
+    ROLE_MELEE_DPS = 0x4,
+    ROLE_RANGED_DPS = 0x8,
+
+    ROLE_DPS = ROLE_MELEE_DPS | ROLE_RANGED_DPS,
+    ROLE_RANGED = ROLE_HEALER | ROLE_RANGED_DPS,
+    ROLE_NOT_TANK = ROLE_HEALER | ROLE_DPS,
+    ROLE_ALL = ROLE_TANK | ROLE_NOT_TANK,
+};
+
+// In every rule: a spell or aura id of 0 means "not checked", and bossEntry 0 means "in any fight on this map".
+
+// A creature to keep away from that the generic AoE avoidance does not see (a scripted explosion, an add that hunts one
+// player). needAura: only while the creature carries it. onlyWhenItsVictim: only the player it attacks runs. botAura:
+// only a bot that carries this aura in botAuraStacks or more runs (a mark, a chase). perScale: the creature grows; the
+// radius is keepRadius plus this much for each point of its scale.
+struct HazardRule
+{
+    uint32 entry;
+    float keepRadius;
+    uint32 needAura = 0;
+    bool onlyWhenItsVictim = false;
+    uint8 roles = ROLE_ALL;
+    uint32 botAura = 0;
+    uint8 botAuraStacks = 1;
+    float perScale = 0.0f;
+};
+
+// A spell round the caster that people run out of: while it casts or channels castSpell, or while warnAura on it has
+// warnMs or less to run (warnMs 0: the whole time it carries the aura).
+struct RunOutRule
+{
+    uint32 bossEntry;
+    uint32 castSpell;
+    uint32 warnAura;
+    int32 warnMs;
+    float safeRadius;
+    uint8 roles = ROLE_ALL;
+};
+
+// A cone or a line in front of the caster, while it casts or channels castSpell or carries aura. People stand out of
+// the arc or further away than range. turn: the caster sweeps the cone round: 1 = to its left (the angle grows),
+// -1 = to its right, CONE_TURN_SEEN = to a random side, the bots watch it. People in the arc go to the side that the
+// cone comes from, people in front of it run ahead of it.
+constexpr int8 CONE_TURN_SEEN = 2;
+
+struct ConeRule
+{
+    uint32 bossEntry;
+    uint32 castSpell;
+    uint32 aura;
+    float halfArcDeg;
+    float range;
+    int8 turn = 0;
+    uint8 roles = ROLE_ALL;
+};
+
+// Everyone stands within holdRadius of the nearest living anchor creature while the boss fights (and casts castSpell or
+// carries aura, if one is set). A bot goes back when it is further than leaveRadius from it, to spotDistance from its
+// middle.
+struct SafeZoneRule
+{
+    uint32 bossEntry;
+    uint32 castSpell;
+    uint32 aura;
+    uint32 anchorEntry;
+    float holdRadius;
+    float leaveRadius;
+    uint8 roles = ROLE_ALL;
+    float spotDistance = 1.5f;
+};
+
+// While a player carries aura, that player and the rest of the group stay minDistance apart. carrierMoves: the carrier
+// walks away (a tank stays, the others leave it); otherwise the others walk away from the carrier.
+struct SpreadRule
+{
+    uint32 aura;
+    float minDistance;
+    bool carrierMoves = true;
+};
+
+// These roles stand minDistance apart from each other during the whole fight.
+struct LooseGroupRule
+{
+    uint32 bossEntry;
+    float minDistance;
+    uint8 roles = ROLE_RANGED;
+};
+
+// While the boss fights (and carries bossAura, if set, in minStacks or more), these roles attack the adds first, in the
+// order of the row. Adds out of sight do not count, but a bot that attacks one already goes after it; with needsSight
+// it drops that one as well (a shut door). onlyInCombat: only adds that are in the fight already, not those of the next
+// pack.
+struct PriorityAddRule
+{
+    uint32 bossEntry;
+    uint32 bossAura;
+    std::array<uint32, 4> addEntries;
+    uint8 roles = ROLE_DPS;
+    uint8 minStacks = 1;
+    bool onlyInCombat = false;
+    bool needsSight = false;
+};
+
+// Nobody of these roles hits the unit while it carries aura (reflection, a shield that heals it, a punished stance).
+struct HoldFireRule
+{
+    uint32 entry;
+    uint32 aura;
+    uint8 roles = ROLE_ALL;
+};
+
+// The tank that has the boss holds it at this spot (away from a hazard, or in the middle of the room). The tank moves
+// when it is further than radius from the spot. With roles set, everybody of these roles goes there instead, whoever
+// the boss attacks, and stays there.
+struct TankSpotRule
+{
+    uint32 bossEntry;
+    uint32 castSpell;
+    uint32 aura;
+    float x;
+    float y;
+    float z;
+    float radius;
+    uint8 roles = 0;
+};
+
+// During the fight, a bot that lacks missingAura uses the nearest of these: a creature with a spell click or a
+// gameobject. users: how many bots do it at the same time (0 = everyone). objectAura: only a creature that carries it
+// (the one that is lit).
+struct UseRule
+{
+    uint32 bossEntry;
+    uint32 bossAura;
+    uint32 entry;
+    bool isGameObject;
+    uint32 missingAura;
+    float searchRadius;
+    uint8 users = 0;
+    uint8 roles = ROLE_ALL;
+    uint32 objectAura = 0;
+};
+
+// Where a mechanic that fits no row sends the bot now. straight: a line through the air instead of a path. hold: no new
+// step; the bot stays, or ends the step that runs, and nothing else moves it.
+struct SpecialSpot
+{
+    bool active = false;
+    Position spot = {};
+    bool straight = false;
+    bool hold = false;
+};
+
+// last: the answer of the look before.
+using SpecialSpotFinder = SpecialSpot (*)(Player* bot, SpecialSpot const& last);
+
+struct DungeonRules
+{
+    uint32 mapId;
+    char const* strategy;
+    std::span<HazardRule const> hazards = {};
+    std::span<RunOutRule const> runOuts = {};
+    std::span<ConeRule const> cones = {};
+    std::span<SafeZoneRule const> safeZones = {};
+    std::span<SpreadRule const> spreads = {};
+    std::span<LooseGroupRule const> looseGroups = {};
+    std::span<PriorityAddRule const> priorityAdds = {};
+    std::span<HoldFireRule const> holdFires = {};
+    std::span<TankSpotRule const> tankSpots = {};
+    std::span<UseRule const> uses = {};
+    SpecialSpotFinder specialSpot = nullptr;
+};
+
+// One per dungeon, each defined in its own file in Rules/.
+extern DungeonRules const RULES_SHADO_PAN_MONASTERY;       // 959, mop-spm
+extern DungeonRules const RULES_TEMPLE_OF_JADE_SERPENT;    // 960, mop-tjs
+extern DungeonRules const RULES_STORMSTOUT_BREWERY;        // 961, mop-ssb
+extern DungeonRules const RULES_GATE_OF_THE_SETTING_SUN;   // 962, mop-gss
+extern DungeonRules const RULES_MOGUSHAN_PALACE;           // 994, mop-mgp
+extern DungeonRules const RULES_SCARLET_HALLS;             // 1001, mop-sh
+extern DungeonRules const RULES_SCARLET_MONASTERY;         // 1004, mop-sm
+extern DungeonRules const RULES_SCHOLOMANCE;               // 1007, mop-scholo
+extern DungeonRules const RULES_SIEGE_OF_NIUZAO_TEMPLE;    // 1011, mop-snt
+
+DungeonRules const* GetDungeonRules(uint32 mapId);
+}  // namespace MopDungeonBots
+
+#endif

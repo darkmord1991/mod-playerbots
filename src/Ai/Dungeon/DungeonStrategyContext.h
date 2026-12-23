@@ -11,6 +11,7 @@
 #include "AKStrategy.h"
 #include "ANStrategy.h"
 #include "CataCommonStrategy.h"
+#include "MopCommonStrategy.h"
 #include "CoSStrategy.h"
 #include "DTKStrategy.h"
 #include "FoSStrategy.h"
@@ -72,6 +73,17 @@ public:
         creators["cata-lc"] = &DungeonStrategyContext::cata_lc;         // Lost City of the Tol'vir
         creators["cata-gb"] = &DungeonStrategyContext::cata_gb;         // Grim Batol
         creators["cata-brc"] = &DungeonStrategyContext::cata_brc;       // Blackrock Caverns
+
+        // Mists of Pandaria (DarkChaos ports)
+        creators["mop-spm"] = &DungeonStrategyContext::mop_spm;         // Shado-Pan Monastery
+        creators["mop-tjs"] = &DungeonStrategyContext::mop_tjs;         // Temple of the Jade Serpent
+        creators["mop-ssb"] = &DungeonStrategyContext::mop_ssb;         // Stormstout Brewery
+        creators["mop-gss"] = &DungeonStrategyContext::mop_gss;         // Gate of the Setting Sun
+        creators["mop-mgp"] = &DungeonStrategyContext::mop_mgp;         // Mogu'shan Palace
+        creators["mop-sh"] = &DungeonStrategyContext::mop_sh;           // Scarlet Halls
+        creators["mop-sm"] = &DungeonStrategyContext::mop_sm;           // Scarlet Monastery
+        creators["mop-scholo"] = &DungeonStrategyContext::mop_scholo;   // Scholomance (Mists of Pandaria)
+        creators["mop-snt"] = &DungeonStrategyContext::mop_snt;         // Siege of Niuzao Temple
     }
 
 private:
@@ -102,6 +114,15 @@ private:
     static Strategy* cata_lc(PlayerbotAI* botAI) { return new CataDungeonCommonStrategy(botAI, "cata-lc"); }
     static Strategy* cata_gb(PlayerbotAI* botAI) { return new CataDungeonCommonStrategy(botAI, "cata-gb"); }
     static Strategy* cata_brc(PlayerbotAI* botAI) { return new CataDungeonCommonStrategy(botAI, "cata-brc"); }
+    static Strategy* mop_spm(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-spm"); }
+    static Strategy* mop_tjs(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-tjs"); }
+    static Strategy* mop_ssb(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-ssb"); }
+    static Strategy* mop_gss(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-gss"); }
+    static Strategy* mop_mgp(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-mgp"); }
+    static Strategy* mop_sh(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-sh"); }
+    static Strategy* mop_sm(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-sm"); }
+    static Strategy* mop_scholo(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-scholo"); }
+    static Strategy* mop_snt(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-snt"); }
 };
 
 #endif

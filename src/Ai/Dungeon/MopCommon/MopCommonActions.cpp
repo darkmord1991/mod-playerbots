@@ -1,0 +1,203 @@
+/*
+ * This file is part of the mod-playerbots module for AzerothCore. See AUTHORS file for Copyright
+ * information; released under GNU GPL v2 license, redistribute/modify under version 2 of the License,
+ * or (at your option) any later version.
+ */
+
+#include "MopCommonActions.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "Creature.h"
+#include "GameObject.h"
+#include "LastMovementValue.h"
+#include "MopCommonShared.h"
+#include "ObjectAccessor.h"
+#include "Pet.h"
+#include "Playerbots.h"
+
+using namespace MopDungeonBots;
+
+namespace
+{
+constexpr float USE_DISTANCE = 4.0f;
+}  // namespace
+
+bool MopMovementAction::WalkTo(Position const& spot)
+{
+    return MoveTo(bot->GetMapId(), spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ(), false, false, false,
+                  false, MovementPriority::MOVEMENT_FORCED, true, false);
+}
+
+bool MopMovementAction::FlyTo(Position const& spot)
+{
+    UpdateMovementState();
+    if (!IsMovingAllowed() ||
+        !IsMoveAccepted(spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ(),
+                        MovementPriority::MOVEMENT_FORCED))
+        return false;
+
+    MotionMaster* motion = bot->GetMotionMaster();
+    motion->Clear();
+    motion->MovePoint(0, spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ(), FORCED_MOVEMENT_NONE, 0.0f,
+                      0.0f, false, false);
+    AI_VALUE(LastMovement&, "last movement")
+        .Set(bot->GetMapId(), spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ(), bot->GetOrientation(),
+             MovementPriority::MOVEMENT_FORCED);
+    return true;
+}
+
+bool MopAvoidHazardAction::Execute(Event /*event*/)
+{
+    Creature* hazard = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop hazard"));
+    HazardRule const* rule = hazard ? FindHazardRule(bot, hazard) : nullptr;
+    if (!rule)
+        return false;
+
+    Position const centre = hazard->GetPosition();
+    float const radius = GetHazardRadius(hazard, *rule);
+    std::vector<Position> const others = CollectOtherHazards(bot, hazard, *rule);
+    // StepOutOfArea keeps melee in reach of their target. If no such spot exists, leave the hazard anyway.
+    return StepOutOfArea(centre, radius, others) || EscapeFrom(centre, radius, others) ||
+           EscapeFrom(centre, radius, {});
+}
+
+bool MopRunOutAction::Execute(Event /*event*/)
+{
+    Creature* caster = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop run out caster"));
+    RunOutRule const* rule = caster ? FindRunOutRule(bot, caster) : nullptr;
+    return rule && EscapeFrom(caster->GetPosition(), rule->safeRadius, {});
+}
+
+bool MopLeaveConeAction::Execute(Event /*event*/)
+{
+    Creature* caster = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop cone caster"));
+    ConeRule const* rule = caster ? FindConeRule(bot, caster) : nullptr;
+    if (!rule || !IsMovingAllowed() || IsWaitingForLastMove(MovementPriority::MOVEMENT_FORCED))
+        return false;
+
+    // The other side when a wall stands in the way; past the end of the cone when both sides are blocked.
+    int32 const turn = GetConeTurn(bot, *rule);
+    for (bool const otherSide : {false, true})
+    {
+        Position spot = GetConeExit(bot, caster, *rule, turn, otherSide);
+        if (FindGround(bot, spot) && !IsInCone(spot, caster, *rule, turn))
+            return WalkTo(spot);
+    }
+
+    return EscapeFrom(caster->GetPosition(), rule->range, {});
+}
+
+bool MopEnterSafeZoneAction::Execute(Event /*event*/)
+{
+    Creature* anchor = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop safe zone anchor"));
+    SafeZoneRule const* rule = anchor ? FindSafeZoneRule(bot, anchor) : nullptr;
+    if (!rule || bot->GetExactDist2d(anchor) <= rule->holdRadius)
+        return false;
+
+    // Bots stand round the anchor, not all on one point.
+    float const angle = anchor->GetAngle(bot);
+    float const distance = std::min(rule->spotDistance, rule->holdRadius);
+    return WalkTo(Position(anchor->GetPositionX() + std::cos(angle) * distance,
+                           anchor->GetPositionY() + std::sin(angle) * distance, anchor->GetPositionZ()));
+}
+
+bool MopSpreadAction::Execute(Event /*event*/)
+{
+    Player* partner = botAI->GetPlayer(AI_VALUE(ObjectGuid, "mop spread partner"));
+    float const distance = partner ? GetSpreadDistance(bot, partner) : 0.0f;
+    if (distance <= 0.0f)
+        return false;
+
+    std::vector<Position> others;
+    for (Player* member : GetOtherMembers(bot))
+        if (member != partner)
+            others.push_back(member->GetPosition());
+
+    // StepOutOfArea keeps melee and the tank in reach of their target.
+    Position const centre = partner->GetPosition();
+    return StepOutOfArea(centre, distance, others) || EscapeFrom(centre, distance, others) ||
+           EscapeFrom(centre, distance, {});
+}
+
+bool MopLooseGroupAction::Execute(Event /*event*/)
+{
+    Player* partner = botAI->GetPlayer(AI_VALUE(ObjectGuid, "mop loose partner"));
+    float const distance = GetLooseDistance(bot);
+    return partner && distance > 0.0f && EscapeFrom(partner->GetPosition(), distance, {});
+}
+
+bool MopSpecialSpotAction::Execute(Event /*event*/)
+{
+    SpecialSpot const special = AI_VALUE(SpecialSpot, "mop special spot");
+    if (!special.active || special.hold)
+        return false;
+
+    return special.straight ? FlyTo(special.spot) : WalkTo(special.spot);
+}
+
+bool MopTankSpotAction::Execute(Event /*event*/)
+{
+    Creature* boss = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop tank spot boss"));
+    TankSpotRule const* rule = boss ? FindTankSpotRule(bot, boss) : nullptr;
+    return rule && WalkTo(Position(rule->x, rule->y, rule->z));
+}
+
+bool MopUseObjectAction::Execute(Event /*event*/)
+{
+    ObjectGuid const guid = AI_VALUE(ObjectGuid, "mop use object");
+    Creature* creature = guid.IsAnyTypeCreature() ? botAI->GetCreature(guid) : nullptr;
+    GameObject* object = guid.IsGameObject() ? botAI->GetGameObject(guid) : nullptr;
+    WorldObject* target = creature ? static_cast<WorldObject*>(creature) : object;
+    if (!target)
+        return false;
+
+    if (bot->GetDistance(target) > USE_DISTANCE)
+    {
+        // Up to it, not into it.
+        float const angle = target->GetAngle(bot);
+        float const distance = target->GetObjectSize() + bot->GetObjectSize() + USE_DISTANCE - 1.0f;
+        return WalkTo(Position(target->GetPositionX() + std::cos(angle) * distance,
+                               target->GetPositionY() + std::sin(angle) * distance, target->GetPositionZ()));
+    }
+
+    bot->InterruptNonMeleeSpells(false);
+    if (creature)
+        creature->HandleSpellClick(bot);
+    else
+        object->Use(bot);
+
+    return true;
+}
+
+bool MopAttackPriorityAddAction::Execute(Event /*event*/)
+{
+    Unit* add = botAI->GetUnit(AI_VALUE(ObjectGuid, "mop priority add"));
+    if (!add || AI_VALUE(Unit*, "current target") == add)
+        return false;
+
+    return Attack(add);
+}
+
+bool MopHoldFireAction::Execute(Event /*event*/)
+{
+    if (bot->GetVictim())
+        bot->AttackStop();
+
+    if (Pet* pet = bot->GetPet())
+        if (pet->GetVictim())
+        {
+            pet->AttackStop();
+            pet->GetMotionMaster()->MoveFollow(bot, PET_FOLLOW_DIST, PET_FOLLOW_ANGLE);
+        }
+
+    // Casts, channels and auto shots at an enemy; heals go on.
+    for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL, CURRENT_AUTOREPEAT_SPELL})
+        if (Spell* spell = bot->GetCurrentSpell(type))
+            if (Unit* target = spell->m_targets.GetUnitTarget())
+                if (bot->IsValidAttackTarget(target))
+                    bot->InterruptSpell(type);
+
+    return false;
+}

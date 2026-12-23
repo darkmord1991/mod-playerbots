@@ -1,0 +1,94 @@
+/*
+ * This file is part of the mod-playerbots module for AzerothCore. See AUTHORS file for Copyright
+ * information; released under GNU GPL v2 license, redistribute/modify under version 2 of the License,
+ * or (at your option) any later version.
+ */
+
+#ifndef PLAYERBOTS_MOPCOMMONSHARED_H
+#define PLAYERBOTS_MOPCOMMONSHARED_H
+
+#include <list>
+#include <vector>
+
+#include "MopDungeonRules.h"
+#include "ObjectGuid.h"
+#include "Position.h"
+
+class Creature;
+class Player;
+class Unit;
+class WorldObject;
+
+// Reads the rule tables for one bot. Every Find* function returns the unit that the bot has to react to now, or an
+// empty guid.
+namespace MopDungeonBots
+{
+uint8 GetRole(Player* bot);
+
+// The living creatures of an entry, and the nearest one that is in the fight and casts castSpell or carries aura (in
+// minStacks or more), if one is set.
+std::list<Creature*> GetLiving(Player* bot, uint32 entry, float range);
+Creature* FindEngagedBoss(Player* bot, uint32 entry, uint32 castSpell = 0, uint32 aura = 0, uint8 minStacks = 1);
+// Moves the spot to the ground that the bot can reach in a straight line; false if nothing is there.
+bool FindGround(Player* bot, Position& spot);
+
+// The hazard that the bot stands deepest in.
+ObjectGuid FindHazardGuid(Player* bot);
+HazardRule const* FindHazardRule(Player* bot, Creature* hazard);
+float GetHazardRadius(Creature* hazard, HazardRule const& rule);
+// The other live hazards of the same entry near the bot. An escape spot must not be in one of them.
+std::vector<Position> CollectOtherHazards(Player* bot, Creature* except, HazardRule const& rule);
+
+// The current target is such a hazard itself, and the bot waits near it for the end.
+bool IsTargetHazard(Player* bot);
+
+// The caster that people run out from. The bot can already be out of range.
+ObjectGuid FindRunOutGuid(Player* bot);
+RunOutRule const* FindRunOutRule(Player* bot, Creature* caster);
+
+// The caster whose cone the bot stands in.
+ObjectGuid FindConeGuid(Player* bot);
+ConeRule const* FindConeRule(Player* bot, Creature* caster);
+// The caster near the bot that turns its cone to a random side now.
+Creature* FindTurningCaster(Player* bot);
+// The side that the cone moves to: 1 left, -1 right, 0 it stands still (or nobody knows yet).
+int32 GetConeTurn(Player* bot, ConeRule const& rule);
+// The spot lies in the cone, with a margin before its edge (wider on the side that the cone moves to).
+bool IsInCone(Position const& spot, Creature* caster, ConeRule const& rule, int32 turn);
+// Where the bot leaves the cone: the same distance from the caster, past the edge of the arc.
+Position GetConeExit(Player* bot, Creature* caster, ConeRule const& rule, int32 turn, bool otherSide);
+
+// The anchor of the active safe zone. The bot can already stand in it.
+ObjectGuid FindSafeZoneAnchorGuid(Player* bot);
+SafeZoneRule const* FindSafeZoneRule(Player* bot, Creature* anchor);
+
+// The group member that the bot has to get away from, because one of the two carries a spread aura.
+ObjectGuid FindSpreadPartnerGuid(Player* bot);
+float GetSpreadDistance(Player* bot, Player* partner);
+
+// The group member of the same roles that stands too close. Only one of the two moves.
+ObjectGuid FindLoosePartnerGuid(Player* bot);
+float GetLooseDistance(Player* bot);
+
+ObjectGuid FindPriorityAddGuid(Player* bot);
+
+// The current target, if nobody of the bot's role may hit it now.
+ObjectGuid FindHoldFireGuid(Player* bot);
+// Such a unit near the bot: area spells would hit it.
+bool IsHoldFireUnitNear(Player* bot);
+
+// The boss that the bot tanks away from its spot; for a spot of several roles also while the bot stands on it.
+ObjectGuid FindTankSpotBossGuid(Player* bot);
+TankSpotRule const* FindTankSpotRule(Player* bot, Creature* boss);
+
+// The object or creature that the bot has to use now.
+ObjectGuid FindUseGuid(Player* bot);
+
+// The answer of the dungeon's own code.
+SpecialSpot FindSpecialSpot(Player* bot, SpecialSpot const& last);
+
+// The other living members of the bot's group on its map.
+std::vector<Player*> GetOtherMembers(Player* bot);
+}  // namespace MopDungeonBots
+
+#endif

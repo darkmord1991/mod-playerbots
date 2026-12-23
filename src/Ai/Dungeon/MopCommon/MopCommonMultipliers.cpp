@@ -1,0 +1,76 @@
+/*
+ * This file is part of the mod-playerbots module for AzerothCore. See AUTHORS file for Copyright
+ * information; released under GNU GPL v2 license, redistribute/modify under version 2 of the License,
+ * or (at your option) any later version.
+ */
+
+#include "MopCommonMultipliers.h"
+
+#include "AttackAction.h"
+#include "ChooseTargetActions.h"
+#include "Creature.h"
+#include "MopCommonActions.h"
+#include "MopCommonShared.h"
+#include "MovementActions.h"
+#include "Playerbots.h"
+#include "ReachTargetActions.h"
+
+using namespace MopDungeonBots;
+
+namespace
+{
+// Movement that is not one of the encounter moves.
+bool IsOtherMovement(Action* action)
+{
+    if (dynamic_cast<MopMovementAction*>(action) || dynamic_cast<AttackAction*>(action))
+        return false;
+
+    return dynamic_cast<MovementAction*>(action) || dynamic_cast<CastReachTargetSpellAction*>(action);
+}
+}  // namespace
+
+float MopMovementMultiplier::GetValue(Action* action)
+{
+    if (!IsOtherMovement(action))
+        return 1.0f;
+
+    // Nothing takes the bot out of the safe spot.
+    if (!AI_VALUE(ObjectGuid, "mop safe zone anchor").IsEmpty() || AI_VALUE(SpecialSpot, "mop special spot").active)
+        return 0.0f;
+
+    // Nor out of the spot where everybody has to stand.
+    Creature* spotBoss = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop tank spot boss"));
+    TankSpotRule const* spotRule = spotBoss ? FindTankSpotRule(bot, spotBoss) : nullptr;
+    if (spotRule && spotRule->roles)
+        return 0.0f;
+
+    // The generic AoE avoidance still moves in the other cases.
+    if (dynamic_cast<AvoidAoeAction*>(action))
+        return 1.0f;
+
+    // Melee that chase the boss would walk back into the blast, into the cone or back to the group.
+    if (!AI_VALUE(ObjectGuid, "mop run out caster").IsEmpty() || !AI_VALUE(ObjectGuid, "mop cone caster").IsEmpty() ||
+        !AI_VALUE(ObjectGuid, "mop spread partner").IsEmpty() || !AI_VALUE(ObjectGuid, "mop use object").IsEmpty() ||
+        !AI_VALUE(ObjectGuid, "mop tank spot boss").IsEmpty() || IsTargetHazard(bot))
+        return 0.0f;
+
+    return 1.0f;
+}
+
+float MopTargetMultiplier::GetValue(Action* action)
+{
+    if (dynamic_cast<DpsAssistAction*>(action) || dynamic_cast<TankAssistAction*>(action))
+        return AI_VALUE(ObjectGuid, "mop priority add").IsEmpty() ? 1.0f : 0.0f;
+
+    if (dynamic_cast<MopAttackPriorityAddAction*>(action))
+        return 1.0f;
+
+    Action::ActionThreatType const threat = action->getThreatType();
+    if (threat == Action::ActionThreatType::None && !dynamic_cast<MeleeAction*>(action))
+        return 1.0f;
+
+    if (!AI_VALUE(ObjectGuid, "mop hold fire").IsEmpty())
+        return 0.0f;
+
+    return threat == Action::ActionThreatType::Aoe && IsHoldFireUnitNear(bot) ? 0.0f : 1.0f;
+}

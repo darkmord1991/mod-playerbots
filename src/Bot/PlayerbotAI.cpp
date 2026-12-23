@@ -2717,6 +2717,17 @@ void PlayerbotAI::ApplyInstanceStrategies(uint32 mapId, bool tellMaster)
         {670, "cata-gb"},  // Grim Batol
         {725, "cata-sc"},  // The Stonecore
         {755, "cata-lc"},  // Lost City of the Tol'vir
+
+        // DarkChaos: Mists of Pandaria dungeon ports (no core MAP_ ids)
+        {959, "mop-spm"},      // Shado-Pan Monastery
+        {960, "mop-tjs"},      // Temple of the Jade Serpent
+        {961, "mop-ssb"},      // Stormstout Brewery
+        {962, "mop-gss"},      // Gate of the Setting Sun
+        {994, "mop-mgp"},      // Mogu'shan Palace
+        {1001, "mop-sh"},      // Scarlet Halls
+        {1004, "mop-sm"},      // Scarlet Monastery
+        {1007, "mop-scholo"},  // Scholomance (Mists of Pandaria)
+        {1011, "mop-snt"},     // Siege of Niuzao Temple
     };
 
     for (auto const& entry : instanceStrategies)
