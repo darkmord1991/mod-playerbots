@@ -71,6 +71,10 @@ void WorldPacketHandlerStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
 
     // loot roll
     triggers.push_back(new TriggerNode("very often", { NextAction("loot roll", relevance) }));
+
+    // Here and not at ACTION_EMERGENCY: a bot without a player near it runs nothing below relevance 100
+    // (Engine::DoNextAction), and most bots that drown are such bots.
+    triggers.push_back(new TriggerNode("drowning", { NextAction("swim to surface", relevance) }));
 }
 
 WorldPacketHandlerStrategy::WorldPacketHandlerStrategy(PlayerbotAI* botAI) : PassThroughStrategy(botAI)

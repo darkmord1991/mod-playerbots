@@ -22,6 +22,8 @@
 #include "TemporarySummon.h"
 #include "ThreatManager.h"
 #include "Timer.h"
+#include "World.h"
+#include <algorithm>
 #include <string>
 
 bool LowManaTrigger::IsActive()
@@ -590,6 +592,39 @@ bool NotDpsAoeTargetActiveTrigger::IsActive()
 }
 
 bool IsSwimmingTrigger::IsActive() { return AI_VALUE2(bool, "swimming", "self target"); }
+
+// Player::m_MirrorTimer is private, so this keeps the same clock as Player::HandleDrowning: under water the breath
+// drains 1 ms per ms, above it refills 10 ms per ms.
+bool DrowningTrigger::IsActive()
+{
+    // Breath kept for the time until the bot starts to swim up.
+    constexpr uint32 BREATH_RESERVE_MS = 20 * IN_MILLISECONDS;
+
+    uint32 const now = BotUpdateClock::NowMs();
+    uint32 const elapsed = _breathCheckedAt ? getMSTimeDiff(_breathCheckedAt, now) : 0;
+    _breathCheckedAt = now;
+
+    LiquidData const& liquid = bot->GetLiquidData();
+    if (liquid.Status != LIQUID_MAP_UNDER_WATER || !bot->IsAlive())
+    {
+        _breathUsedMs -= std::min(_breathUsedMs, elapsed * 10);
+        return false;
+    }
+
+    if (bot->HasWaterBreathingAura())
+    {
+        _breathUsedMs = 0;
+        return false;
+    }
+
+    uint32 const breathMs = uint32(sWorld->getIntConfig(CONFIG_WATER_BREATH_TIMER) *
+                                   bot->GetTotalAuraMultiplier(SPELL_AURA_MOD_WATER_BREATHING));
+    _breathUsedMs = std::min(_breathUsedMs + elapsed, breathMs);
+
+    float const depth = liquid.Level - bot->GetPositionZ();
+    uint32 const ascentMs = uint32(depth / std::max(bot->GetSpeed(MOVE_SWIM), 1.0f) * IN_MILLISECONDS);
+    return _breathUsedMs + ascentMs + BREATH_RESERVE_MS >= breathMs;
+}
 
 bool HasItemForSpellTrigger::IsActive()
 {

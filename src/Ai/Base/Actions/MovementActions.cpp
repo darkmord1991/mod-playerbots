@@ -2850,6 +2850,39 @@ bool MoveOutOfCollisionAction::isUseful()
            botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest friendly players")->Get().size() < 15;
 }
 
+bool SwimToSurfaceAction::isUseful()
+{
+    return !botAI->IsInVehicle() && !bot->GetTransport() && bot->GetLiquidData().Status == LIQUID_MAP_UNDER_WATER;
+}
+
+// From SwimToSurfaceAction of mod-playerbots PR 3089, plus the hold: without it the next action dives again at once.
+bool SwimToSurfaceAction::Execute(Event /*event*/)
+{
+    // Out of combat the bot stays up this long, which refills 100 of the 180 seconds of breath.
+    constexpr float REFILL_MS = 10.0f * IN_MILLISECONDS;
+
+    // A way up that was cut short (a stun, a knockback) starts again.
+    if (!bot->isMoving())
+        SetNextMovementDelay(0.0f);
+
+    // With the feet half a body under the water line the head is out, and the bot still counts as in water.
+    float const surfaceZ = bot->GetLiquidData().Level - bot->GetCollisionHeight() * 0.5f;
+    float const ascent = surfaceZ - bot->GetPositionZ();
+
+    // Without the swim flag MoveTo searches a ground path, which ends on the bottom.
+    UpdateMovementState();
+    if (!bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) && bot->SetSwim(true))
+        bot->SendMovementFlagUpdate();
+
+    if (!MoveTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), surfaceZ, false, false, false, false,
+                MovementPriority::MOVEMENT_FORCED))
+        return false;
+
+    float const ascentMs = ascent / std::max(bot->GetSpeed(MOVE_SWIM), 1.0f) * IN_MILLISECONDS;
+    SetNextMovementDelay(ascentMs + (bot->IsInCombat() ? 0.0f : REFILL_MS), MovementPriority::MOVEMENT_FORCED);
+    return true;
+}
+
 bool MoveRandomAction::Execute(Event /*event*/)
 {
     float distance = sPlayerbotAIConfig.TooCloseDistance + urand(10, 30);

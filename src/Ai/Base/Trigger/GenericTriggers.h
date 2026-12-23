@@ -774,6 +774,19 @@ public:
     bool IsActive() override;
 };
 
+// Under water with just enough breath left to reach the surface
+class DrowningTrigger : public Trigger
+{
+public:
+    DrowningTrigger(PlayerbotAI* botAI) : Trigger(botAI, "drowning", IN_MILLISECONDS) {}
+
+    bool IsActive() override;
+
+private:
+    uint32 _breathCheckedAt = 0;
+    uint32 _breathUsedMs = 0;
+};
+
 class HasItemForSpellTrigger : public Trigger
 {
 public:

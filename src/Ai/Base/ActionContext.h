@@ -90,6 +90,7 @@ public:
         creators["move to go travel destination"] = &ActionContext::move_to_go_travel_destination;
         creators["end go travel"] = &ActionContext::end_go_travel;
         creators["move out of collision"] = &ActionContext::move_out_of_collision;
+        creators["swim to surface"] = &ActionContext::swim_to_surface;
         creators["move random"] = &ActionContext::move_random;
         creators["attack"] = &ActionContext::melee;
         creators["melee"] = &ActionContext::melee;
@@ -314,6 +315,7 @@ private:
     static Action* move_to_go_travel_destination(PlayerbotAI* botAI) { return new MoveToGoTravelDestinationAction(botAI); }
     static Action* end_go_travel(PlayerbotAI* botAI) { return new EndGoTravelAction(botAI); }
     static Action* move_out_of_collision(PlayerbotAI* botAI) { return new MoveOutOfCollisionAction(botAI); }
+    static Action* swim_to_surface(PlayerbotAI* botAI) { return new SwimToSurfaceAction(botAI); }
     static Action* move_random(PlayerbotAI* botAI) { return new MoveRandomAction(botAI); }
     static Action* check_values(PlayerbotAI* botAI) { return new CheckValuesAction(botAI); }
     static Action* greet(PlayerbotAI* botAI) { return new GreetAction(botAI); }
