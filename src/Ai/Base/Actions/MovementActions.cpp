@@ -953,25 +953,40 @@ bool MovementAction::IsDuplicateMove(float x, float y, float z)
     return true;
 }
 
+// The boarding point near the bot of the next ride on its cached path, nullptr if there is none. A ride before the last
+// completed ride is behind the bot. Else, on a route with two lifts (Thunder Bluff: up one car, down the other), the bot
+// boards the first lift again.
+static PathNodePoint const* FindNextBoardingPoint(LastMovement& lastMove, WorldPosition& botPos)
+{
+    PathNodePoint const* boarding = nullptr;
+    for (PathNodePoint const& p : lastMove.lastPath.GetPathRef())
+    {
+        if (p.type != PathNodeType::NODE_TRANSPORT || !p.entry)
+            continue;
+
+        if (p.entry == lastMove.lastCompletedTransportEntry)
+        {
+            boarding = nullptr;
+            continue;
+        }
+
+        if (!boarding && p.point.GetMapId() == botPos.GetMapId() &&
+            botPos.distance(p.point) < sPlayerbotAIConfig.ReactDistance * 2.0f)
+            boarding = &p;
+    }
+    return boarding;
+}
+
 // True while the cached path has a transport boarding point near the bot. Then the bot
 // is at the dock (or must be there) and waits for its ship. transportEntry gets the entry of that transport.
 bool MovementAction::IsHoldingAtDockWait(uint32* transportEntry) const
 {
-    LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
     WorldPosition botPos(bot);
-    for (PathNodePoint const& p : lastMove.lastPath.GetPathRef())
-    {
-        if (p.type == PathNodeType::NODE_TRANSPORT && p.entry &&
-            p.entry != lastMove.lastCompletedTransportEntry &&
-            p.point.GetMapId() == botPos.GetMapId() &&
-            botPos.distance(p.point) < sPlayerbotAIConfig.ReactDistance * 2.0f)
-        {
-            if (transportEntry)
-                *transportEntry = p.entry;
-            return true;
-        }
-    }
-    return false;
+    PathNodePoint const* boarding = FindNextBoardingPoint(AI_VALUE(LastMovement&, "last movement"), botPos);
+    if (boarding && transportEntry)
+        *transportEntry = boarding->entry;
+
+    return boarding != nullptr;
 }
 
 bool MovementAction::IsTravelRide(Transport* transport)
@@ -4271,26 +4286,7 @@ bool MovementAction::MoveTo2(WorldPosition endPos,
 
     // 11. TRANSPORT LOGISTICS. Near a dock: if the ship is there, board it. If not, wait.
 
-    // Transport boarding. A ride before the last completed ride is behind the bot. Else, on a route with two lifts
-    // (Thunder Bluff: up one car, down the other), the bot boards the first lift again.
-    PathNodePoint const* boardP = nullptr;
-    for (PathNodePoint const& p : lastMove.lastPath.GetPathRef())
-    {
-        if (p.type != PathNodeType::NODE_TRANSPORT || !p.entry)
-            continue;
-
-        if (p.entry == lastMove.lastCompletedTransportEntry)
-        {
-            boardP = nullptr;
-            continue;
-        }
-
-        if (!boardP && p.point.GetMapId() == botPos.GetMapId() &&
-            botPos.distance(p.point) < sPlayerbotAIConfig.ReactDistance * 2.0f)
-            boardP = &p;
-    }
-
-    if (boardP)
+    if (PathNodePoint const* boardP = FindNextBoardingPoint(lastMove, botPos))
     {
         GameObjectTemplate const* boardTemplate = sObjectMgr->GetGameObjectTemplate(boardP->entry);
         bool const isLift = boardTemplate && boardTemplate->type == GAMEOBJECT_TYPE_TRANSPORT;

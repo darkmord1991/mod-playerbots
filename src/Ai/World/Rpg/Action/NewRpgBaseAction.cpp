@@ -42,6 +42,7 @@
 #include "SharedDefines.h"
 #include "StatsWeightCalculator.h"
 #include "Timer.h"
+#include "Transport.h"
 #include "TravelMgr.h"
 #include "G3D/Vector2.h"
 #include <algorithm>
@@ -117,30 +118,34 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
     }
 
     // GetDistance does not check the map, so a destination on a different map gets no stuck check.
-    bool const onTransport = bot->GetTransport() != nullptr;
+    Transport const* const transport = bot->GetTransport();
     bool const crossMap = bot->GetMapId() != dest.GetMapId();
     uint32 dockEntry = 0;
-    bool const waitingAtDock = !onTransport && !crossMap && IsHoldingAtDockWait(&dockEntry);
-    if (onTransport || crossMap || waitingAtDock)
+    bool const waitingAtDock = !transport && !crossMap && IsHoldingAtDockWait(&dockEntry);
+    if (transport || crossMap || waitingAtDock)
     {
         botAI->rpgInfo.stuckTs = getMSTime();
         botAI->rpgInfo.stuckAttempts = 0;
-        if (!waitingAtDock)
-            botAI->rpgInfo.liftWaitMs = 0;
 
-        // A lift comes back in 143 s or less (the Deeprun Tram). A bot that waited LIFT_WAIT_MS for one cannot board
-        // it: it teleports, as a stuck bot below. A gap between two calls counts as MOVE_FAR_GAP_MS at most.
+        // A lift comes back in 143 s or less (the Deeprun Tram). A bot that waited for one or rode it for LIFT_WAIT_MS
+        // cannot board it or finds no place to get off: it teleports, as a stuck bot below. A gap between two calls
+        // counts as MOVE_FAR_GAP_MS at most.
         constexpr uint32 LIFT_WAIT_MS = 5 * MINUTE * IN_MILLISECONDS;
+        bool const ridingLift = transport && transport->IsStaticTransport();
         GameObjectTemplate const* dock = waitingAtDock ? sObjectMgr->GetGameObjectTemplate(dockEntry) : nullptr;
-        if (dock && dock->type == GAMEOBJECT_TYPE_TRANSPORT)
+        if (ridingLift || (dock && dock->type == GAMEOBJECT_TYPE_TRANSPORT))
         {
             botAI->rpgInfo.liftWaitMs += std::min(gap, MOVE_FAR_GAP_MS);
             if (botAI->rpgInfo.liftWaitMs >= LIFT_WAIT_MS)
             {
                 botAI->rpgInfo.liftWaitMs = 0;
-                return TeleportStuckBot(dest, Acore::StringFormat("waited too long for lift {}", dockEntry));
+                return TeleportStuckBot(dest, Acore::StringFormat("waited too long {} lift {}",
+                                                                  ridingLift ? "on" : "for",
+                                                                  ridingLift ? transport->GetEntry() : dockEntry));
             }
         }
+        else
+            botAI->rpgInfo.liftWaitMs = 0;
 
         return MoveTo2(dest);
     }
