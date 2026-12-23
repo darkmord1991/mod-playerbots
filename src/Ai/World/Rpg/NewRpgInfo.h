@@ -20,6 +20,7 @@
 #include <array>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 using NewRpgStatusTransitionProb = std::vector<std::vector<int>>;
 
@@ -81,6 +82,21 @@ struct NewRpgInfo
         uint32 questObjectCastMs{0};     // the cast time of its spell, 0 for a plain use
         int32 questObjectUsedIdx{0};
         uint16 questObjectCountBefore{0};
+        // Talk objectives (DCQuestTalk): the creature the bot is walking to and since when, the last search for one,
+        // those it talked to or could not reach, and the objectives (one bit each) where talking gave no credit.
+        ObjectGuid questTalker{};
+        uint32 questTalkerSince{0};
+        uint32 questTalkerApproachedAt{0};  // the last step towards it
+        uint32 questTalkSearchedAt{0};
+        std::vector<ObjectGuid> questTalkedTo{};
+        uint32 questTalkRestartedAt{0};  // when questTalkedTo was last emptied because nobody else was left
+        uint8 questTalkFailures{0};
+        uint16 questTalkNoCredit{0};
+        // The last talk, while its credit is awaited: when, how long, for which objective, and its count before.
+        uint32 questTalkedAt{0};
+        uint32 questTalkWait{0};
+        int32 questTalkIdx{0};
+        uint16 questTalkCountBefore{0};
     };
     // RPG_TRAVEL_FLIGHT
     struct TravelFlight

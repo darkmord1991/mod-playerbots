@@ -10,6 +10,7 @@
 #include "Creature.h"
 #include "DCCraterQuestline.h"
 #include "DCQuestSpawnIndex.h"
+#include "DCQuestTalk.h"
 #include "GameObject.h"
 #include "GatherNodeMgr.h"
 #include "GossipDef.h"
@@ -1526,6 +1527,15 @@ uint32 NewRpgBaseAction::AddQuestTriggerPois(Quest const* quest, QuestStatusData
         if (idx != DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX)
             givenByTrigger |= 1u << idx;
     }
+
+    // A creature's gossip can give the event as well (DCQuestTalk).
+    if (quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) && !status.Explored)
+        for (WorldPosition const& pos :
+             DCQuestTalk::GetQuestTalkPositions(quest->GetQuestId(), bot->GetMapId(), bot->GetPhaseMask()))
+            if (bot->GetDistance2d(pos.GetPositionX(), pos.GetPositionY()) < 1500.0f)
+                poiInfo.push_back({{pos.GetPositionX(), pos.GetPositionY()},
+                                   DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX,
+                                   pos.GetPositionZ()});
 
     return givenByTrigger;
 }

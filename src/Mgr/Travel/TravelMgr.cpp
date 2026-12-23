@@ -14,6 +14,7 @@
 #include "Corpse.h"
 #include "Creature.h"
 #include "DCQuestSpawnIndex.h"
+#include "DCQuestTalk.h"
 #include "DCSpawnEntries.h"
 #include "DatabaseEnv.h"
 #include "GameEventMgr.h"
@@ -2537,6 +2538,8 @@ void TravelMgr::Init()
         {
             PrepareZone2LevelBracket();
             PrepareDestinationCache();
+            // Startup, world thread: the credits talking gives come first, the spawn index counts their creatures.
+            DCQuestTalk::Init();
             // Startup, world thread: loads the item sources from the world DB, then builds the index the
             // quest-giver index below and the bots' quest choice read.
             DCQuestSpawnIndex::Init();

@@ -7,6 +7,7 @@
 #ifndef PLAYERBOTS_NEWRPGACTION_H
 #define PLAYERBOTS_NEWRPGACTION_H
 
+#include "DCQuestTalk.h"
 #include "Duration.h"
 #include "MovementActions.h"
 #include "NewRpgBaseAction.h"
@@ -126,6 +127,16 @@ protected:
     GameObject* FindQuestObject(NewRpgInfo::DoQuest const& data, uint32 entry);
     QuestObjectOpening GetQuestObjectOpening(GameObject* object);
 
+    // DarkChaos: an objective whose credit a creature gives by gossip or spell click (NewRpgDoTalk.cpp).
+    // The ways to do the objective (or, for EXPLORE_OBJECTIVE_IDX, the quest's event) by talking; empty when none.
+    static std::vector<DCQuestTalk::Talk> const& GetObjectiveTalks(Quest const* quest, int32 objectiveIdx);
+    bool TalkForQuest(NewRpgInfo::DoQuest& data);
+    void TalkTo(Creature* talker, DCQuestTalk::Talk const& talk);
+    bool HasQuestTalkCredit(NewRpgInfo::DoQuest const& data);
+    bool AwaitQuestTalkCredit(NewRpgInfo::DoQuest& data);
+    bool IsQuestTalker(Creature* creature);
+    Creature* FindQuestTalker(NewRpgInfo::DoQuest& data, std::vector<DCQuestTalk::Talk> const& talks);
+
     const uint32 poiStayTime = 5 * MINUTE * IN_MILLISECONDS;
     // At the POI the grind and loot strategies do the work; the bot stands this long between its short steps around
     // the point, each of which costs path searches.
@@ -146,6 +157,11 @@ protected:
     // become the bot's point (POI areas such as Decryption Made Easy's span ~350 yd).
     const float questObjectApproachDistance = 2.0f;
     const float questObjectSpawnRadius = 200.0f;
+    // Talk objectives, with the distances and times above: how many talks without credit end the attempts, how often
+    // the bot may ask the same creatures again, and how many menus deep an option may stand.
+    const uint8 questTalkMaxFailures = 3;
+    const uint32 questTalkRestartGap = 30 * IN_MILLISECONDS;
+    const uint32 questTalkMenuDepth = 3;
     // How long a bot waits at a quest giver for the quest before giving up on it.
     const uint32 pickUpStayTime = 30 * IN_MILLISECONDS;
 };

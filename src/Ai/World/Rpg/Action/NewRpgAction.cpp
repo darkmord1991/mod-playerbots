@@ -614,10 +614,12 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
 
         // DarkChaos: that height is the top surface. When the targets near the point stand in a cave or a mine
         // below it (or on a platform above), the bot never fights them: it only attacks within 5 yd of its own
-        // height. Go to the nearest target spawn then, and always for an object to use.
+        // height. Go to the nearest target spawn then, and always for an object to use or a creature to talk to.
         if (!poiInfo[rndIdx].z)
         {
-            bool const useObject = QuestObjectEntry(sObjectMgr->GetQuestTemplate(questId), objectiveIdx) != 0;
+            Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+            bool const useObject =
+                QuestObjectEntry(quest, objectiveIdx) != 0 || !GetObjectiveTalks(quest, objectiveIdx).empty();
             WorldPosition const* target = DCQuestSpawnIndex::FindObjectiveTargetNear(
                 questId, objectiveIdx, bot->GetMapId(), bot->GetPhaseMask(), dx, dy,
                 useObject ? questObjectSpawnRadius : objectiveSpawnRadius);
@@ -660,7 +662,7 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         }
     }
 
-    if (UseQuestObject(data))
+    if (UseQuestObject(data) || TalkForQuest(data))
         return true;
 
     if (bot->GetDistance(data.pos) > 10.0f && !data.lastReachPOI)

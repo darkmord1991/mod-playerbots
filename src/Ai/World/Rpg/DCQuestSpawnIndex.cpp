@@ -5,6 +5,7 @@
  */
 
 #include "DCQuestSpawnIndex.h"
+#include "DCQuestTalk.h"
 #include "DCSpawnEntries.h"
 
 #include <algorithm>
@@ -443,6 +444,11 @@ void Index::BuildMap(uint32 mapId)
             if (credit && creatureSpawns.count(entry))
                 creditedBy[credit].push_back(entry);
 
+    // So does talking to a creature whose script gives the credit.
+    for (auto const& [credit, entry] : DCQuestTalk::GetOtherTalkers())
+        if (creatureSpawns.count(entry))
+            creditedBy[credit].push_back(entry);
+
     std::unordered_set<uint32> quests;
     std::unordered_set<uint32> givenHere;  // the item and sort rules apply only to these
     std::unordered_map<uint32, std::vector<uint32>> creatureEnders;
@@ -640,6 +646,9 @@ ObjectiveSpawns BuildObjectiveSpawns(bool withDatabase)
         for (uint32 credit : creatureTemplate.KillCredit)
             if (credit && credit != entry && creatureEntries.count(credit))
                 out.creditedBy[credit].push_back(entry);
+    for (auto const& [credit, entry] : DCQuestTalk::GetOtherTalkers())
+        if (creatureEntries.count(credit))
+            out.creditedBy[credit].push_back(entry);
     for (auto const& [credit, sources] : out.creditedBy)
         creatureEntries.insert(sources.begin(), sources.end());
 
