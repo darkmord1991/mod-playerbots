@@ -22,9 +22,12 @@ public:
     bool ParseChatCommand(std::string const command, Player* owner = nullptr, bool whisper = true);
     void HandlePacket(std::map<uint16, std::string>& handlers, WorldPacket const& packet, Player* owner = nullptr);
     bool HandleCommand(std::string const name, std::string const param, Player* owner = nullptr);
+    // True when a command or a packet went to a trigger: the caller tells the engines (Engine::NoteExternalEvent).
+    bool HasGivenEvent() const { return _eventGiven; }
 
 private:
     AiObjectContext* aiObjectContext;
+    bool _eventGiven = false;
 };
 
 #endif

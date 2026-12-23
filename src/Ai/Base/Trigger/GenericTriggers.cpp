@@ -5,6 +5,7 @@
  */
 
 #include "GenericTriggers.h"
+#include "BotUpdateClock.h"
 #include "Corpse.h"
 #include "CreatureAI.h"
 #include "GenericBuffUtils.h"
@@ -267,14 +268,15 @@ bool SpellCooldownTrigger::IsActive()
 }
 
 RandomTrigger::RandomTrigger(PlayerbotAI* botAI, std::string const name, int32 probability)
-    : Trigger(botAI, name), probability(probability), lastCheck(getMSTime()) {}
+    : Trigger(botAI, name), probability(probability), lastCheck(BotUpdateClock::NowMs()) {}
 
 bool RandomTrigger::IsActive()
 {
-    if (getMSTime() - lastCheck < sPlayerbotAIConfig.RepeatDelay)
+    uint32 const now = BotUpdateClock::NowMs();
+    if (now - lastCheck < sPlayerbotAIConfig.RepeatDelay)
         return false;
 
-    lastCheck = getMSTime();
+    lastCheck = now;
     int32 k = (int32)(probability / sPlayerbotAIConfig.RandomChangeMultiplier);
     if (k < 1)
         k = 1;

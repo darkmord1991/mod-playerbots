@@ -88,6 +88,9 @@ public:
     bool HasStrategyType(StrategyType type) { return strategyTypeMask & type; }
     bool HasTargetExclusions() const { return hasTargetExclusions; }
     std::vector<Multiplier*> const& GetMultipliers() const { return multipliers; }
+    // A chat command or a packet went to a trigger of this bot: the next pass looks at all triggers. Whoever calls
+    // Trigger::ExternalEvent() must call this for every engine of the bot, or the event stays unseen.
+    void NoteExternalEvent() { _externalEventCame = true; }
     virtual ~Engine(void);
 
     bool testMode;
@@ -113,6 +116,18 @@ protected:
 
     Queue queue;
     std::vector<TriggerNode*> triggers;
+    // The triggers to look at in every pass, in the order of `triggers`: all but those that only wait for a chat
+    // command or a packet. Built by the first pass after Init(). Trigger and relevance are copies, so a pass reads
+    // a node only when its trigger fires.
+    struct SteadyTrigger
+    {
+        TriggerNode* node;
+        Trigger* trigger;
+        float firstRelevance;
+    };
+    std::vector<SteadyTrigger> _steadyTriggers;
+    bool _steadyTriggersBuilt = false;
+    bool _externalEventCame = false;
     std::vector<Multiplier*> multipliers;
     AiObjectContext* aiObjectContext;
     std::map<std::string, Strategy*> strategies;

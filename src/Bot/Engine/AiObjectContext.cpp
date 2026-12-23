@@ -16,7 +16,9 @@
 #include "ShamanAiObjectContext.h"
 #include "WarlockAiObjectContext.h"
 #include "WarriorAiObjectContext.h"
+#include <array>
 #include <mutex>
+#include <string_view>
 
 SharedNamedObjectContextList<Strategy> AiObjectContext::sharedStrategyContexts;
 SharedNamedObjectContextList<Action> AiObjectContext::sharedActionContexts;
@@ -121,16 +123,36 @@ std::set<std::string> AiObjectContext::GetSiblingStrategy(std::string const name
     return strategyContexts.GetSiblings(name);
 }
 
-Trigger* AiObjectContext::GetTrigger(std::string const name) { return triggerContexts.GetContextObject(name, botAI); }
+Trigger* AiObjectContext::GetTrigger(std::string_view name) { return triggerContexts.GetContextObject(name, botAI); }
 
-Action* AiObjectContext::GetAction(std::string const name) { return actionContexts.GetContextObject(name, botAI); }
+Action* AiObjectContext::GetAction(std::string_view name) { return actionContexts.GetContextObject(name, botAI); }
 
-UntypedValue* AiObjectContext::GetUntypedValue(std::string const name)
+UntypedValue* AiObjectContext::GetUntypedValue(std::string_view name)
 {
     return valueContexts.GetContextObject(name, botAI);
 }
 
 std::set<std::string> AiObjectContext::GetValues() { return valueContexts.GetCreated(); }
+
+namespace
+{
+    // Qualified values with checkInterval 1: Get() calls Calculate() each time, so the object keeps no data.
+    constexpr std::array<std::string_view, 5> ITEM_VALUE_PREFIXES = {
+        "item usage::", "item upgrade::", "inventory items::", "item count::", "item for spell::"};
+}
+
+uint32 AiObjectContext::ReleaseItemValues()
+{
+    return valueContexts.EraseIf(
+        [](std::string_view name)
+        {
+            for (std::string_view prefix : ITEM_VALUE_PREFIXES)
+                if (name.starts_with(prefix))
+                    return true;
+
+            return false;
+        });
+}
 
 std::set<std::string> AiObjectContext::GetSupportedStrategies() { return strategyContexts.supports(); }
 

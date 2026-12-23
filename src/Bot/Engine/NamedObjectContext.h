@@ -13,11 +13,21 @@
 #include <mutex>
 #include <set>
 #include <shared_mutex>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 class PlayerbotAI;
+
+// Hash for a name map that is searched with a std::string_view (C++20 heterogeneous lookup): a name given as a literal
+// is found without building a std::string, which allocated for every name longer than 15 characters.
+struct NamedObjectNameHash
+{
+    using is_transparent = void;
+
+    size_t operator()(std::string_view name) const noexcept { return std::hash<std::string_view>{}(name); }
+};
 
 class Qualified
 {
@@ -166,7 +176,7 @@ public:
     // targets, "last said", item counts), and when the two bots are on different maps that access comes from
     // another map update thread. A lookup that inserts while another thread walks this map corrupts it, and the
     // next find() never returns - the world-thread freezes seen in AiObjectContext::GetUntypedValue.
-    std::unordered_map<std::string, T*> created;
+    std::unordered_map<std::string, T*, NamedObjectNameHash, std::equal_to<>> created;
     mutable std::shared_mutex createdLock;
 
     NamedObjectContextList(SharedNamedObjectContextList<T> const& shared)
@@ -176,7 +186,7 @@ public:
 
     ~NamedObjectContextList()
     {
-        for (typename std::unordered_map<std::string, T*>::const_iterator i = created.begin(); i != created.end(); i++)
+        for (auto i = created.begin(); i != created.end(); i++)
         {
             if (i->second)
                 delete i->second;
@@ -208,7 +218,7 @@ public:
         return object;
     }
 
-    T* GetContextObject(std::string const& name, PlayerbotAI* botAI)
+    T* GetContextObject(std::string_view name, PlayerbotAI* botAI)
     {
         {
             std::shared_lock<std::shared_mutex> lock(createdLock);
@@ -218,16 +228,39 @@ public:
         }
 
         // Built outside the lock: a creator may look up other objects of this same context, and the lock is not
-        // recursive. Objects are never removed before the list itself is destroyed, so the returned pointer
-        // stays valid after the lock is released.
-        T* object = create(name, botAI);
+        // recursive. Only EraseIf() removes objects before the list itself is destroyed, at a time when no other
+        // thread uses the list, so the returned pointer stays valid after the lock is released.
+        T* object = create(std::string(name), botAI);
 
         std::unique_lock<std::shared_mutex> lock(createdLock);
-        auto const [itr, inserted] = created.try_emplace(name, object);
+        auto const [itr, inserted] = created.try_emplace(std::string(name), object);
         if (!inserted)
             delete object; // another thread created it first; nothing has seen this copy yet
 
         return itr->second;
+    }
+
+    // Deletes the objects whose name the predicate selects. Call it only when no other thread uses the list: a
+    // pointer from GetContextObject() has no protection after the lock is released.
+    template <class Predicate>
+    uint32 EraseIf(Predicate predicate)
+    {
+        std::unique_lock<std::shared_mutex> lock(createdLock);
+        uint32 erased = 0;
+        for (auto itr = created.begin(); itr != created.end();)
+        {
+            if (!predicate(std::string_view(itr->first)))
+            {
+                ++itr;
+                continue;
+            }
+
+            delete itr->second;
+            itr = created.erase(itr);
+            ++erased;
+        }
+
+        return erased;
     }
 
     std::set<std::string> GetSiblings(std::string const& name)
@@ -267,7 +300,7 @@ public:
         std::shared_lock<std::shared_mutex> lock(createdLock);
 
         std::set<std::string> result;
-        for (typename std::unordered_map<std::string, T*>::const_iterator i = created.begin(); i != created.end(); i++)
+        for (auto i = created.begin(); i != created.end(); i++)
             result.insert(i->first);
 
         return result;

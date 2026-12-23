@@ -159,6 +159,9 @@ public:
     bool IsOrphanGroup(Group const* group, bool* left = nullptr);
     // World thread, every tick: every 10 s, the random bots of the groups orphaned for that delay leave them.
     void ReleaseOrphanGroups();
+    // World thread, every tick, after the map updates: deletes the per-item values of a few bots, so that each bot
+    // gets one visit per cycle (AiObjectContext::ReleaseItemValues). No map thread runs at this time.
+    void ReleaseItemValues(uint32 diff);
     // A connected real player (or selfbot) among the group's members.
     static bool GroupHasRealPlayer(Group const* group);
     Player* GetRandomPlayer();
@@ -360,6 +363,12 @@ private:
     // The groups a real player was seen in (written by ReleaseOrphanGroups, read by IsOrphanGroup from map threads).
     std::unordered_set<ObjectGuid::LowType> _playerGroups;
     std::mutex _playerGroupsLock;
+    // ReleaseItemValues (world thread): the last bot visited, the bot visits earned, and the totals of this cycle.
+    ObjectGuid _itemValueCursor;
+    uint64 _itemValueBudget = 0;
+    uint32 _itemValueCycleBots = 0;
+    uint64 _itemValueCycleReleased = 0;
+    uint64 _itemValueCycleUs = 0;
 
     // Account lists
     std::vector<uint32> rndBotTypeAccounts;             // Accounts marked as RNDbot (type 1)

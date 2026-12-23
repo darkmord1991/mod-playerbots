@@ -20,6 +20,9 @@ public:
 
 private:
     bool hadAttackers = false;
+    // Looked up once: a context keeps its values for as long as the bot's AI exists, and this trigger is checked on
+    // every tick of every bot.
+    Value<GuidVector>* attackers = nullptr;
 };
 
 #endif

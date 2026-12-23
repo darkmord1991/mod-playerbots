@@ -101,6 +101,8 @@ std::string PlayerbotTextMgr::GetBotText(std::string name)
         return "";
     }
 
+    // Use find(), not operator[]: operator[] adds an entry for an unknown name,
+    // and many map threads read these maps at the same time.
     auto const found = botTexts.find(name);
     if (found == botTexts.end() || found->second.empty())
     {

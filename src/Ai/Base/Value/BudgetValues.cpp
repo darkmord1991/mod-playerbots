@@ -94,39 +94,54 @@ uint32 RepairCostValue::Calculate()
     return totalCost;
 }
 
+// About 1,000 creatures are trainers, but they share about 50 spell lists for the classes. This keeps one creature for
+// each list. The order of the creatures decides which price counts when two lists sell the same spell.
+static std::vector<uint32> FindClassTrainerCreatures()
+{
+    std::vector<uint32> creatures;
+    std::unordered_set<Trainer::Trainer const*> trainers;
+
+    for (auto const& [entry, creatureTemplate] : *sObjectMgr->GetCreatureTemplates())
+    {
+        if (!(creatureTemplate.npcflag & UNIT_NPC_FLAG_TRAINER))
+            continue;
+
+        Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(entry);
+        if (!trainer || trainer->GetTrainerType() != Trainer::Type::Class)
+            continue;
+
+        if (trainers.insert(trainer).second)
+            creatures.push_back(entry);
+    }
+
+    return creatures;
+}
+
 uint32 TrainCostValue::Calculate()
 {
+    // The entries stay valid after a reload of the trainer tables, pointers do not.
+    static std::vector<uint32> const trainerCreatures = FindClassTrainerCreatures();
+
     uint32 totalCost = 0;
 
     std::unordered_set<uint32> spells;
 
-    CreatureTemplateContainer const* ctc = sObjectMgr->GetCreatureTemplates();
-    for (CreatureTemplateContainer::const_iterator itr = ctc->begin(); itr != ctc->end(); ++itr)
+    for (uint32 entry : trainerCreatures)
     {
-        if (!(itr->second.npcflag & UNIT_NPC_FLAG_TRAINER))
-            continue;
-
-        Trainer::Trainer* trainer = sObjectMgr->GetTrainer(itr->first);
+        Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(entry);
         if (!trainer)
             continue;
 
         if (trainer->GetTrainerType() != Trainer::Type::Class || !trainer->IsTrainerValidForPlayer(bot))
             continue;
 
-        for (auto& spell : trainer->GetSpells())
+        for (Trainer::Spell const& trainerSpell : trainer->GetSpells())
         {
-            Trainer::Spell const* trainerSpell = trainer->GetSpell(spell.SpellId);
-            if (!trainerSpell)
+            if (spells.contains(trainerSpell.SpellId) || !trainer->CanTeachSpell(bot, &trainerSpell))
                 continue;
 
-            if (!trainer->CanTeachSpell(bot, trainerSpell))
-                continue;
-
-            if (spells.find(trainerSpell->SpellId) != spells.end())
-                continue;
-
-            totalCost += trainerSpell->MoneyCost;
-            spells.insert(trainerSpell->SpellId);
+            totalCost += trainerSpell.MoneyCost;
+            spells.insert(trainerSpell.SpellId);
         }
     }
 

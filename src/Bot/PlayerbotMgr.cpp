@@ -34,12 +34,15 @@
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <iomanip>
+#include <iterator>
 #include <memory>
 #include <openssl/sha.h>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unordered_set>
 
@@ -284,11 +287,18 @@ void PlayerbotHolder::HandlePlayerBotLoginCallback(PlayerbotLoginQueryHolder con
     PlayerbotHolder::botLoading.erase(holder.GetGuid());
 }
 
+namespace
+{
+    // The random bots in the order of their map. UpdateSessions runs on the world thread while all maps wait, and a
+    // walk over the nodes of the map costs one slow memory read after the other.
+    std::vector<std::pair<ObjectGuid, Player*>> s_randomBotList;
+    std::atomic<bool> s_randomBotListOutdated{true};
+}
+
 void PlayerbotHolder::UpdateSessions()
 {
-    for (PlayerBotMap::const_iterator itr = GetPlayerBotsBegin(); itr != GetPlayerBotsEnd(); ++itr)
+    auto const updateSession = [this](Player* const bot)
     {
-        Player* const bot = itr->second;
         // Nothing else drives a headless session's async query, transaction and holder callbacks
         bot->GetSession()->ProcessQueryCallbacks();
         if (bot->IsBeingTeleported())
@@ -303,11 +313,44 @@ void PlayerbotHolder::UpdateSessions()
         {
             HandleBotPackets(bot->GetSession());
         }
+    };
+
+    // The few bots of a player
+    if (this != &sRandomPlayerbotMgr)
+    {
+        for (PlayerBotMap::const_iterator itr = GetPlayerBotsBegin(); itr != GetPlayerBotsEnd(); ++itr)
+            updateSession(itr->second);
+
+        return;
+    }
+
+    ObjectGuid lastGuid;
+    std::size_t next = 0;
+    while (true)
+    {
+        // An update can add or remove bots: go on behind the last one, as an iterator of the map does
+        if (s_randomBotListOutdated.load(std::memory_order_relaxed))
+        {
+            s_randomBotListOutdated.store(false, std::memory_order_relaxed);
+            s_randomBotList.assign(playerBots.begin(), playerBots.end());
+            next = std::distance(playerBots.begin(), playerBots.upper_bound(lastGuid));
+        }
+
+        if (next >= s_randomBotList.size())
+            break;
+
+        auto const [guid, bot] = s_randomBotList[next++];
+        lastGuid = guid;
+        updateSession(bot);
     }
 }
 
 void PlayerbotHolder::HandleBotPackets(WorldSession* session)
 {
+    // A packet is counted before it gets into the queue. The queue takes a lock for each look
+    if (!session->GetRecvQueueCount())
+        return;
+
     while (std::unique_ptr<WorldPacket> packet = session->NextQueuedPacket())
     {
         OpcodeClient opcode = static_cast<OpcodeClient>(packet->GetOpcode());
@@ -492,6 +535,7 @@ void PlayerbotHolder::DisablePlayerBot(ObjectGuid guid)
 void PlayerbotHolder::RemoveFromPlayerbotsMap(ObjectGuid guid)
 {
     playerBots.erase(guid);
+    s_randomBotListOutdated.store(true, std::memory_order_relaxed);
 }
 
 Player* PlayerbotHolder::GetPlayerBot(ObjectGuid playerGuid) const
@@ -1865,7 +1909,7 @@ void PlayerbotsMgr::AddPlayerbotData(Player* player, bool isBotAI)
 
     if (!isBotAI)
     {
-        std::unordered_map<ObjectGuid, PlayerbotAIBase*>::iterator itr = _playerbotsMgrMap.find(player->GetGUID());
+        auto itr = _playerbotsMgrMap.find(player->GetGUID());
         if (itr != _playerbotsMgrMap.end())
         {
             _playerbotsMgrMap.erase(itr);
@@ -1877,7 +1921,7 @@ void PlayerbotsMgr::AddPlayerbotData(Player* player, bool isBotAI)
     }
     else
     {
-        std::unordered_map<ObjectGuid, PlayerbotAIBase*>::iterator itr = _playerbotsAIMap.find(player->GetGUID());
+        auto itr = _playerbotsAIMap.find(player->GetGUID());
         if (itr != _playerbotsAIMap.end())
         {
             _playerbotsAIMap.erase(itr);
@@ -1891,7 +1935,7 @@ void PlayerbotsMgr::RemovePlayerBotData(ObjectGuid const& guid, bool is_AI)
 {
     if (is_AI)
     {
-        std::unordered_map<ObjectGuid, PlayerbotAIBase*>::iterator itr = _playerbotsAIMap.find(guid);
+        auto itr = _playerbotsAIMap.find(guid);
         if (itr != _playerbotsAIMap.end())
         {
             _playerbotsAIMap.erase(itr);
@@ -1899,7 +1943,7 @@ void PlayerbotsMgr::RemovePlayerBotData(ObjectGuid const& guid, bool is_AI)
     }
     else
     {
-        std::unordered_map<ObjectGuid, PlayerbotAIBase*>::iterator itr = _playerbotsMgrMap.find(guid);
+        auto itr = _playerbotsMgrMap.find(guid);
         if (itr != _playerbotsMgrMap.end())
         {
             _playerbotsMgrMap.erase(itr);
@@ -1917,12 +1961,11 @@ PlayerbotAI* PlayerbotsMgr::GetPlayerbotAI(Player* player)
     // {
     //     return nullptr;
     // }
+    // AddPlayerbotData puts only PlayerbotAI objects in this map (and only PlayerbotMgr objects in the other), so the
+    // type is known without a check: this runs for every packet sent to a bot.
     auto itr = _playerbotsAIMap.find(player->GetGUID());
     if (itr != _playerbotsAIMap.end())
-    {
-        if (itr->second->IsBotAI())
-            return dynamic_cast<PlayerbotAI*>(itr->second);
-    }
+        return static_cast<PlayerbotAI*>(itr->second);
 
     return nullptr;
 }
@@ -1935,10 +1978,7 @@ PlayerbotMgr* PlayerbotsMgr::GetPlayerbotMgr(Player* player)
     }
     auto itr = _playerbotsMgrMap.find(player->GetGUID());
     if (itr != _playerbotsMgrMap.end())
-    {
-        if (!itr->second->IsBotAI())
-            return dynamic_cast<PlayerbotMgr*>(itr->second);
-    }
+        return static_cast<PlayerbotMgr*>(itr->second);
 
     return nullptr;
 }

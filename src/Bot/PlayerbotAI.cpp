@@ -6,18 +6,25 @@
 
 #include "PlayerbotAI.h"
 
+#include <atomic>
+
+#include "AbstractFollower.h"
 #include "AiFactory.h"
 #include "BotStartLocation.h"
+#include "BotUpdateClock.h"
 #include "AreaDefines.h"
+#include "AttackersValue.h"
 #include "BudgetValues.h"
 #include "ChannelMgr.h"
 #include "CharacterPackets.h"
 #include "ChatHelper.h"
 #include "CheckMountStateAction.h"
+#include "CombatManager.h"
 #include "Common.h"
 #include "CreatureData.h"
 #include "DBCStores.h"
 #include "DCBotMythicRun.h"
+#include "DataMap.h"
 #include "EmoteAction.h"
 #include "Engine.h"
 #include "EventProcessor.h"
@@ -33,6 +40,8 @@
 #include "MapMgr.h"
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
+#include "MovementActions.h"
+#include "MovementGenerator.h"
 #include "NewRpgStrategy.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"
@@ -65,6 +74,7 @@
 #include "Vehicle.h"
 #include "WsgRouteState.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cfloat>
 #include <cmath>
@@ -172,7 +182,7 @@ void PacketHandlingHelper::AddPacket(WorldPacket const& packet)
 
 namespace
 {
-    struct MasterPacketHandler
+    struct PacketHandlerEntry
     {
         uint16 opcode;
         char const* action;
@@ -180,7 +190,7 @@ namespace
 
     // The master's packets a bot reacts to. PlayerbotMgr checks an opcode against these lists before it
     // walks every random bot for a real player's packet, so the constructor registers exactly these.
-    constexpr MasterPacketHandler MasterIncomingHandlers[] = {
+    constexpr PacketHandlerEntry MasterIncomingHandlers[] = {
         { CMSG_GAMEOBJ_USE, "use game object" },
         { CMSG_AREATRIGGER, "area trigger" },
         // { CMSG_LOOT_ROLL, "loot roll" },
@@ -203,24 +213,112 @@ namespace
         { CMSG_PUSHQUESTTOPARTY, "quest share" },
     };
 
-    constexpr MasterPacketHandler MasterOutgoingHandlers[] = {
+    constexpr PacketHandlerEntry MasterOutgoingHandlers[] = {
         { SMSG_PARTY_COMMAND_RESULT, "party command" },
         { MSG_RAID_READY_CHECK, "ready check" },
         { MSG_RAID_READY_CHECK_FINISHED, "ready check finished" },
         { SMSG_QUESTGIVER_OFFER_REWARD, "questgiver quest details" },
     };
+
+    // The packets sent to a bot that its engine reacts to, registered in this order by the constructor (a later
+    // entry for the same opcode replaces an earlier one).
+    constexpr PacketHandlerEntry BotOutgoingHandlers[] = {
+        { SMSG_PETITION_SHOW_SIGNATURES, "petition offer" },
+        { SMSG_GROUP_INVITE, "group invite" },
+        { SMSG_GUILD_INVITE, "guild invite" },
+        { BUY_ERR_NOT_ENOUGHT_MONEY, "not enough money" },
+        { BUY_ERR_REPUTATION_REQUIRE, "not enough reputation" },
+        { SMSG_GROUP_SET_LEADER, "group set leader" },
+        { SMSG_FORCE_RUN_SPEED_CHANGE, "check mount state" },
+        { SMSG_RESURRECT_REQUEST, "resurrect request" },
+        { SMSG_INVENTORY_CHANGE_FAILURE, "cannot equip" },
+        // SMSG_TRADE_STATUS skips the engine's queue: HandleBotOutgoingPacket keeps it for RunTradeStatus.
+        { SMSG_TRADE_STATUS_EXTENDED, "trade status extended" },
+        { SMSG_LOOT_RESPONSE, "loot response" },
+        { SMSG_ITEM_PUSH_RESULT, "item push result" },
+        { SMSG_LOOT_ROLL_WON, "loot roll won" },
+        { SMSG_PARTY_COMMAND_RESULT, "party command" },
+        { SMSG_LEVELUP_INFO, "levelup" },
+        { SMSG_LOG_XPGAIN, "xpgain" },
+        { SMSG_CAST_FAILED, "cast failed" },
+        { SMSG_DUEL_REQUESTED, "duel requested" },
+        { SMSG_INVENTORY_CHANGE_FAILURE, "inventory change failure" },
+        { SMSG_BATTLEFIELD_STATUS, "bg status" },
+        { SMSG_LFG_ROLE_CHECK_UPDATE, "lfg role check" },
+        { SMSG_LFG_PROPOSAL_UPDATE, "lfg proposal" },
+        { SMSG_TEXT_EMOTE, "receive text emote" },
+        { SMSG_EMOTE, "receive emote" },
+        { SMSG_LOOT_START_ROLL, "master loot roll" },
+        { SMSG_ARENA_TEAM_INVITE, "arena team invite" },
+        { SMSG_GROUP_DESTROYED, "group destroyed" },
+        { SMSG_GROUP_LIST, "group list" },
+        // quest packet
+        { SMSG_QUESTUPDATE_COMPLETE, "quest update complete" },
+        { SMSG_QUESTUPDATE_ADD_KILL, "quest update add kill" },
+        // SMSG_QUESTUPDATE_ADD_ITEM no longer used
+        // { SMSG_QUESTUPDATE_ADD_ITEM, "quest update add item" },
+        { SMSG_QUEST_CONFIRM_ACCEPT, "confirm quest" },
+    };
+
+    // The opcodes HandleBotOutgoingPacket handles in its own switch rather than queueing. Keep this list and the
+    // switch's cases in step: a case missing here never reaches the switch.
+    constexpr uint16 BotOutgoingDirectOpcodes[] = {
+        SMSG_SPELL_FAILURE,
+        SMSG_SPELL_DELAYED,
+        SMSG_EMOTE,
+        SMSG_MESSAGECHAT,
+        SMSG_TRADE_STATUS,
+        SMSG_FORCE_MOVE_ROOT,
+        SMSG_FORCE_MOVE_UNROOT,
+        SMSG_MOVE_KNOCK_BACK,
+        SMSG_DISMOUNT,
+    };
+
+    constexpr std::size_t OPCODE_MASK_WORDS = (NUM_MSG_TYPES + 63) / 64;
+    using OpcodeMask = std::array<uint64, OPCODE_MASK_WORDS>;
+
+    // One bit for every opcode that a bot or its master does anything with when the packet is sent: the cases of
+    // HandleBotOutgoingPacket, the opcodes it queues, and the master's. An opcode outside NUM_MSG_TYPES in the
+    // lists above fails the build here.
+    constexpr OpcodeMask BuildOutgoingOpcodeMask()
+    {
+        OpcodeMask mask{};
+        auto const add = [&mask](uint16 opcode) { mask[opcode / 64] |= uint64(1) << (opcode % 64); };
+
+        for (uint16 opcode : BotOutgoingDirectOpcodes)
+            add(opcode);
+
+        for (PacketHandlerEntry const& handler : BotOutgoingHandlers)
+            add(handler.opcode);
+
+        for (PacketHandlerEntry const& handler : MasterOutgoingHandlers)
+            add(handler.opcode);
+
+        return mask;
+    }
+
+    constexpr OpcodeMask OutgoingOpcodeMask = BuildOutgoingOpcodeMask();
 }
 
 bool PlayerbotAI::HandlesMasterIncomingOpcode(uint16 opcode)
 {
     return std::any_of(std::begin(MasterIncomingHandlers), std::end(MasterIncomingHandlers),
-                       [opcode](MasterPacketHandler const& handler) { return handler.opcode == opcode; });
+                       [opcode](PacketHandlerEntry const& handler) { return handler.opcode == opcode; });
 }
 
 bool PlayerbotAI::HandlesMasterOutgoingOpcode(uint16 opcode)
 {
     return std::any_of(std::begin(MasterOutgoingHandlers), std::end(MasterOutgoingHandlers),
-                       [opcode](MasterPacketHandler const& handler) { return handler.opcode == opcode; });
+                       [opcode](PacketHandlerEntry const& handler) { return handler.opcode == opcode; });
+}
+
+bool PlayerbotAI::HandlesOutgoingOpcode(uint16 opcode)
+{
+    // Not in the table: let the handlers decide, as they did before the table existed.
+    if (opcode >= NUM_MSG_TYPES)
+        return true;
+
+    return (OutgoingOpcodeMask[opcode / 64] >> (opcode % 64)) & 1;
 }
 
 PlayerbotAI::PlayerbotAI()
@@ -277,48 +375,14 @@ PlayerbotAI::PlayerbotAI(Player* bot)
     currentEngine = engines[BOT_STATE_NON_COMBAT];
     currentState = BOT_STATE_NON_COMBAT;
 
-    for (MasterPacketHandler const& handler : MasterIncomingHandlers)
+    for (PacketHandlerEntry const& handler : MasterIncomingHandlers)
         masterIncomingPacketHandlers.AddHandler(handler.opcode, handler.action);
 
-    botOutgoingPacketHandlers.AddHandler(SMSG_PETITION_SHOW_SIGNATURES, "petition offer");
-    botOutgoingPacketHandlers.AddHandler(SMSG_GROUP_INVITE, "group invite");
-    botOutgoingPacketHandlers.AddHandler(SMSG_GUILD_INVITE, "guild invite");
-    botOutgoingPacketHandlers.AddHandler(BUY_ERR_NOT_ENOUGHT_MONEY, "not enough money");
-    botOutgoingPacketHandlers.AddHandler(BUY_ERR_REPUTATION_REQUIRE, "not enough reputation");
-    botOutgoingPacketHandlers.AddHandler(SMSG_GROUP_SET_LEADER, "group set leader");
-    botOutgoingPacketHandlers.AddHandler(SMSG_FORCE_RUN_SPEED_CHANGE, "check mount state");
-    botOutgoingPacketHandlers.AddHandler(SMSG_RESURRECT_REQUEST, "resurrect request");
-    botOutgoingPacketHandlers.AddHandler(SMSG_INVENTORY_CHANGE_FAILURE, "cannot equip");
-    botOutgoingPacketHandlers.AddHandler(SMSG_TRADE_STATUS, "trade status");
-    botOutgoingPacketHandlers.AddHandler(SMSG_TRADE_STATUS_EXTENDED, "trade status extended");
-    botOutgoingPacketHandlers.AddHandler(SMSG_LOOT_RESPONSE, "loot response");
-    botOutgoingPacketHandlers.AddHandler(SMSG_ITEM_PUSH_RESULT, "item push result");
-    botOutgoingPacketHandlers.AddHandler(SMSG_LOOT_ROLL_WON, "loot roll won");
-    botOutgoingPacketHandlers.AddHandler(SMSG_PARTY_COMMAND_RESULT, "party command");
-    botOutgoingPacketHandlers.AddHandler(SMSG_LEVELUP_INFO, "levelup");
-    botOutgoingPacketHandlers.AddHandler(SMSG_LOG_XPGAIN, "xpgain");
-    botOutgoingPacketHandlers.AddHandler(SMSG_CAST_FAILED, "cast failed");
-    botOutgoingPacketHandlers.AddHandler(SMSG_DUEL_REQUESTED, "duel requested");
-    botOutgoingPacketHandlers.AddHandler(SMSG_INVENTORY_CHANGE_FAILURE, "inventory change failure");
-    botOutgoingPacketHandlers.AddHandler(SMSG_BATTLEFIELD_STATUS, "bg status");
-    botOutgoingPacketHandlers.AddHandler(SMSG_LFG_ROLE_CHECK_UPDATE, "lfg role check");
-    botOutgoingPacketHandlers.AddHandler(SMSG_LFG_PROPOSAL_UPDATE, "lfg proposal");
-    botOutgoingPacketHandlers.AddHandler(SMSG_TEXT_EMOTE, "receive text emote");
-    botOutgoingPacketHandlers.AddHandler(SMSG_EMOTE, "receive emote");
-    botOutgoingPacketHandlers.AddHandler(SMSG_LOOT_START_ROLL, "master loot roll");
-    botOutgoingPacketHandlers.AddHandler(SMSG_ARENA_TEAM_INVITE, "arena team invite");
-    botOutgoingPacketHandlers.AddHandler(SMSG_GROUP_DESTROYED, "group destroyed");
-    botOutgoingPacketHandlers.AddHandler(SMSG_GROUP_LIST, "group list");
+    for (PacketHandlerEntry const& handler : BotOutgoingHandlers)
+        botOutgoingPacketHandlers.AddHandler(handler.opcode, handler.action);
 
-    for (MasterPacketHandler const& handler : MasterOutgoingHandlers)
+    for (PacketHandlerEntry const& handler : MasterOutgoingHandlers)
         masterOutgoingPacketHandlers.AddHandler(handler.opcode, handler.action);
-
-    // quest packet
-    botOutgoingPacketHandlers.AddHandler(SMSG_QUESTUPDATE_COMPLETE, "quest update complete");
-    botOutgoingPacketHandlers.AddHandler(SMSG_QUESTUPDATE_ADD_KILL, "quest update add kill");
-    // SMSG_QUESTUPDATE_ADD_ITEM no longer used
-    // botOutgoingPacketHandlers.AddHandler(SMSG_QUESTUPDATE_ADD_ITEM, "quest update add item");
-    botOutgoingPacketHandlers.AddHandler(SMSG_QUEST_CONFIRM_ACCEPT, "confirm quest");
 }
 
 PlayerbotAI::~PlayerbotAI()
@@ -375,6 +439,12 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     if (!bot || !bot->GetSession() || !bot->IsInWorld() || bot->IsBeingTeleported() ||
         bot->GetSession()->IsLoggingOut() || bot->IsDuringRemoveFromWorld())
         return;
+
+    BotUpdateClock::Scope clockScope;
+
+    // A player's trade window is answered on this tick, before the check delay, casts or the engine can hold it.
+    if (_tradeStatusPending.load(std::memory_order_acquire))
+        RunTradeStatus();
 
     // Bots send no movement opcodes, so m_lastFallZ stays frozen and Player::IsFalling() (a Z test
     // against it) blocks LFG teleports. Unit::IsFalling() is the flag test, so real falls keep theirs.
@@ -691,6 +761,14 @@ void PlayerbotAI::UpdateAIGroupMaster()
     }
 }
 
+// Tells all engines of a bot that one of its triggers got a chat command or a packet.
+static void NoteExternalEvent(Engine* const (&engines)[BOT_STATE_MAX])
+{
+    for (Engine* engine : engines)
+        if (engine)
+            engine->NoteExternalEvent();
+}
+
 void PlayerbotAI::UpdateAIInternal([[maybe_unused]] uint32 elapsed, bool minimal)
 {
 
@@ -783,6 +861,8 @@ void PlayerbotAI::UpdateAIInternal([[maybe_unused]] uint32 elapsed, bool minimal
     botOutgoingPacketHandlers.Handle(helper);
     masterIncomingPacketHandlers.Handle(helper);
     masterOutgoingPacketHandlers.Handle(helper);
+    if (helper.HasGivenEvent())
+        NoteExternalEvent(engines);
 
     DoNextAction(minimal);
 
@@ -828,6 +908,9 @@ void PlayerbotAI::HandleCommands()
 
         it = chatCommands.erase(it);
     }
+
+    if (helper.HasGivenEvent())
+        NoteExternalEvent(engines);
 }
 
 std::map<std::string, ChatMsg> chatMap;
@@ -1491,6 +1574,26 @@ void PlayerbotAI::HearChat(WorldPacket const& packet)
     GetAiObjectContext()->GetValue<time_t>("last said", "chat")->Set(time(0) + urand(5, 25));
 }
 
+// A trade window's statuses, in order, as the "trade status" trigger ran them (accept trade, then equip
+// upgrades), but at once: in the engine's queue "accept trade" waited behind higher actions and could expire, so
+// the player's window was never answered and the player stayed "already trading" (SquidBots 5c235cc2, Zyth45).
+void PlayerbotAI::RunTradeStatus()
+{
+    std::vector<WorldPacket> statuses;
+    {
+        std::lock_guard<std::mutex> lock(_tradeStatusLock);
+        statuses.swap(_tradeStatus);
+        _tradeStatusPending.store(false, std::memory_order_relaxed);
+    }
+    for (WorldPacket& packet : statuses)
+    {
+        packet.rpos(0);
+        Event event("trade status", packet);
+        DoSpecificAction("accept trade", event, true);
+        DoSpecificAction("equip upgrades packet action", event, true);
+    }
+}
+
 void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
 {
     if (packet.empty())
@@ -1499,6 +1602,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
     if (!bot || !bot->IsInWorld() || bot->IsDuringRemoveFromWorld())
         return;
 
+    // Only opcodes HandlesOutgoingOpcode lets through get here: a new case goes into BotOutgoingDirectOpcodes too.
     switch (packet.GetOpcode())
     {
         case SMSG_SPELL_FAILURE:
@@ -1550,6 +1654,14 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
             std::lock_guard<std::mutex> lock(_heardChatLock);
             if (_heardChat.size() < MAX_HEARD_CHAT)
                 _heardChat.push_back(packet);
+            return;
+        }
+        case SMSG_TRADE_STATUS:  // run in the bot's own update, see RunTradeStatus
+        {
+            std::lock_guard<std::mutex> lock(_tradeStatusLock);
+            if (_tradeStatus.size() < MAX_TRADE_STATUS)
+                _tradeStatus.push_back(packet);
+            _tradeStatusPending.store(true, std::memory_order_release);
             return;
         }
         case SMSG_FORCE_MOVE_ROOT:      // CMSG_FORCE_MOVE_ROOT_ACK
@@ -3615,6 +3727,28 @@ bool IsRealAura(Player* bot, AuraEffect const* aurEff, Unit const* unit)
     return false;
 }
 
+namespace
+{
+    // The answer of `strlen(name) == lowerName.length() && Utf8FitTo(name, lowerName)` for a name lower-cased by
+    // wstrToLower, without copying and converting every aura's name: a UTF-8 name has as many UTF-16 units as bytes
+    // only when it is all ASCII, wcharToLower changes only A-Z there, and a match of the same length is the whole name.
+    bool SpellNameIs(char const* name, std::wstring const& lowerName)
+    {
+        for (wchar_t const wanted : lowerName)
+        {
+            unsigned char const c = static_cast<unsigned char>(*name++);
+            if (!c || c >= 0x80)
+                return false;
+
+            wchar_t const lower = c >= 'A' && c <= 'Z' ? wchar_t(c + ('a' - 'A')) : wchar_t(c);
+            if (lower != wanted)
+                return false;
+        }
+
+        return !*name;
+    }
+}
+
 bool PlayerbotAI::HasAura(std::string const name, Unit* unit, bool maxStack, bool checkIsOwner, int maxAuraAmount,
                           bool checkDuration)
 {
@@ -3647,8 +3781,8 @@ bool PlayerbotAI::HasAura(std::string const name, Unit* unit, bool maxStack, boo
                 continue;
 
             // Check if the aura name matches
-            std::string_view const auraName = spellInfo->SpellName[0];
-            if (auraName.empty() || auraName.length() != wnamepart.length() || !Utf8FitTo(auraName, wnamepart))
+            char const* auraName = spellInfo->SpellName[0];
+            if (!*auraName || !SpellNameIs(auraName, wnamepart))
                 continue;
 
             // Check if this is a valid aura for the bot
@@ -3725,10 +3859,10 @@ Aura* PlayerbotAI::GetAura(std::string const name, Unit* unit, bool checkIsOwner
             if (!spellInfo)
                 continue;
 
-            std::string const& auraName = spellInfo->SpellName[0];
+            char const* auraName = spellInfo->SpellName[0];
 
             // Directly skip if name mismatch (both length and content)
-            if (auraName.empty() || auraName.length() != wnamepart.length() || !Utf8FitTo(auraName, wnamepart))
+            if (!*auraName || !SpellNameIs(auraName, wnamepart))
                 continue;
 
             if (!IsRealAura(bot, aurEff, unit))
@@ -5344,27 +5478,33 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
 bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
 {
     const int activityIndex = static_cast<int>(activityType);
+    // The bot's update time (one clock read per update): this is asked many times per update, for a 4.5 s cache.
+    uint32 const now = BotUpdateClock::NowMs();
 
     if (!allowActiveCheckTimer[activityIndex])
-        allowActiveCheckTimer[activityIndex] = getMSTime();
+        allowActiveCheckTimer[activityIndex] = now;
 
     // 4500ms base + 0–499ms per-bot offset = 4500–4999ms, capping at just under 5 seconds
     uint32 offset = bot->GetGUID().GetCounter() % 500;
 
-    if (!checkNow && getMSTime() < (allowActiveCheckTimer[activityIndex] + 4500 + offset))
+    // getMSTimeDiff stays correct when the ms clock wraps after 49.7 days.
+    if (!checkNow && getMSTimeDiff(allowActiveCheckTimer[activityIndex], now) < 4500 + offset)
         return allowActive[activityIndex];
 
     const bool allowed = AllowActive(activityType);
     allowActive[activityIndex] = allowed;
-    allowActiveCheckTimer[activityIndex] = getMSTime();
+    allowActiveCheckTimer[activityIndex] = now;
 
     return allowed;
 }
 
 uint32 PlayerbotAI::AutoScaleActivity(uint32 mod)
 {
-    // Current max server update time (ms), and the configured floor/ceiling values for bot scaling
-    uint32 maxDiff = sWorldUpdateTime.GetMaxUpdateTimeOfCurrentTable();
+    // Current server update time (ms) - the configured percentile of the last ticks, 100: the slowest - and the
+    // configured floor/ceiling values for bot scaling
+    uint32 maxDiff = sPlayerbotAIConfig.BotActiveAloneSmartScalePercentile >= 100
+                         ? sWorldUpdateTime.GetMaxUpdateTimeOfCurrentTable()
+                         : smartScaleDiff.load(std::memory_order_relaxed);
     uint32 diffLimitFloor = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitFloor;
     uint32 diffLimitCeiling = sPlayerbotAIConfig.BotActiveAloneSmartScaleDiffLimitCeiling;
 

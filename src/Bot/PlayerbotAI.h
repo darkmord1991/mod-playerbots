@@ -25,6 +25,7 @@
 #include "SpellHistory.h"
 #include "Util.h"
 #include "WorldPacket.h"
+#include <atomic>
 #include <mutex>
 #include <stack>
 #include <unordered_set>
@@ -431,12 +432,16 @@ public:
     void QueueChatResponse(const ChatQueuedReply reply);
     void HandleBotOutgoingPacket(WorldPacket const& packet);
     void HearChat(WorldPacket const& packet);
+    void RunTradeStatus();
     void HandleMasterIncomingPacket(WorldPacket const& packet);
     void HandleMasterOutgoingPacket(WorldPacket const& packet);
     // Whether any bot reacts to this opcode from or to its master. PlayerbotMgr asks before walking every
     // random bot for a real player's packet; the constructor registers exactly these opcodes.
     static bool HandlesMasterIncomingOpcode(uint16 opcode);
     static bool HandlesMasterOutgoingOpcode(uint16 opcode);
+    // Whether a packet sent to a player gives a bot or a master anything to do: false for object updates,
+    // movement and the combat log, which would cost two map lookups and two calls that do nothing.
+    static bool HandlesOutgoingOpcode(uint16 opcode);
     void HandleTeleportAck();
     void TeleportTo(WorldLocation loc, bool resetAI = false);
     void ChangeEngine(BotState type);
@@ -608,6 +613,9 @@ public:
     // instance), not only by the BotActiveAlone rotation (Playerbots.DCPerf.SlowIdleTriggers).
     bool IsForcedActive() const { return _forcedActive; }
     uint32 AutoScaleActivity(uint32 mod);
+    // World thread only: caches Playerbots.botActiveAloneSmartScalePercentile of the world's tick times for
+    // AutoScaleActivity, once a second.
+    static void UpdateSmartScaleDiff(uint32 diff);
 
     // Check if player is safe to use.
     bool IsSafe(Player* player);
@@ -724,6 +732,11 @@ protected:
     static constexpr std::size_t MAX_HEARD_CHAT = 32;
     std::mutex _heardChatLock;
     std::vector<WorldPacket> _heardChat;
+    // Trade window statuses, sent from the trader's thread, run in the bot's own update (RunTradeStatus).
+    static constexpr std::size_t MAX_TRADE_STATUS = 16;
+    std::mutex _tradeStatusLock;
+    std::vector<WorldPacket> _tradeStatus;
+    std::atomic<bool> _tradeStatusPending{false};
     PacketHandlingHelper botOutgoingPacketHandlers;
     PacketHandlingHelper masterIncomingPacketHandlers;
     PacketHandlingHelper masterOutgoingPacketHandlers;
@@ -733,7 +746,7 @@ protected:
     std::pair<ChatMsg, time_t> currentChat;
     static std::set<std::string> unsecuredCommands;
     bool allowActive[MAX_ACTIVITY_TYPE];
-    time_t allowActiveCheckTimer[MAX_ACTIVITY_TYPE];
+    uint32 allowActiveCheckTimer[MAX_ACTIVITY_TYPE];  // BotUpdateClock ms; compared wrap-safe.
     bool _forcedActive = true;
     ReactionEngine* reactionEngine = nullptr;
     bool inCombat = false;

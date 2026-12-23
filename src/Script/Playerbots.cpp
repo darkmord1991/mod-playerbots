@@ -522,6 +522,10 @@ public:
 
     void OnPacketSent(WorldSession* session, WorldPacket const& packet) override
     {
+        // Runs for every packet sent to every session; most have no handler on either side below.
+        if (!PlayerbotAI::HandlesOutgoingOpcode(packet.GetOpcode()))
+            return;
+
         Player* player = session->GetPlayer();
 
         if (player == nullptr)
@@ -655,6 +659,8 @@ public:
         PlayerbotWorldThreadProcessor::instance().Update(diff);
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
         sRandomPlayerbotMgr.ReleaseOrphanGroups();  // World thread only, every 10 s
+        sRandomPlayerbotMgr.ReleaseItemValues(diff);  // World thread only: no map thread runs now
+        PlayerbotAI::UpdateSmartScaleDiff(diff);  // World thread only: UpdateTime's table is written here
     }
 
     // Runs before the sessions are kicked on server shutdown

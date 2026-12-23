@@ -1353,9 +1353,14 @@ Playerbots.BotActiveAloneForceWhenInGuild = 1
 #   Bots outside the range always use the full BotActiveAlone value.
 #   Force rules always win over SmartScale.
 #
+# Percentile (50-100, default 95) — which of the last 500 tick times SmartScale compares with floor and ceiling.
+#   100 reads the slowest one: a single spike (a save, a map loading) then pauses the lone bots for 30-60 s.
+#   95 needs the slowness to last (25 slow ticks of the 500).
+#
 Playerbots.botActiveAloneSmartScale = 1
 Playerbots.botActiveAloneSmartScaleDiffLimitfloor = 50
 Playerbots.botActiveAloneSmartScaleDiffLimitCeiling = 200
+Playerbots.botActiveAloneSmartScalePercentile = 95
 Playerbots.botActiveAloneSmartScaleWhenMinLevel = 1
 Playerbots.botActiveAloneSmartScaleWhenMaxLevel = 80
 
@@ -1550,8 +1555,9 @@ Playerbots.RestrictedHealerDPSMaps = "33,34,36,43,47,48,70,90,109,129,209,229,23
 Playerbots.EnableNewRpgStrategy = 1
 
 # Radius (yards) of the new RPG strategy's NPC and gameobject scans. Cost grows with the square of the radius.
-# Default: 150.0
-Playerbots.RpgTargetSearchDistance = 150.0
+# SquidBots measured 75 against 150 with 3,000 bots: mean tick -17%, P99 -28%, about 7% fewer quests done.
+# Default: 75.0
+Playerbots.RpgTargetSearchDistance = 75.0
 
 # Track per-quest accept/complete/reward/drop/abandon counts and drop/abandon reasons, reported by
 # ".playerbots rndbot queststats" and dumped to LogsDir/playerbots_quest_stats.json by

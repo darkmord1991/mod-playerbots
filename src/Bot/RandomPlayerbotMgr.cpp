@@ -54,6 +54,7 @@
 #include "dc_update_profiler.h"
 #include <algorithm>
 #include <boost/thread/thread.hpp>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
@@ -3508,6 +3509,49 @@ void RandomPlayerbotMgr::ReleaseOrphanGroups()
                  released, uint32(now - since));
         break;  // one group per pass
     }
+}
+
+void RandomPlayerbotMgr::ReleaseItemValues(uint32 diff)
+{
+    // Each bot gets one visit in this time: with 5,000 bots and a 60 ms world tick, that is one bot per tick.
+    static constexpr uint64 ITEM_VALUE_CYCLE_MS = 10 * MINUTE * IN_MILLISECONDS;
+
+    if (playerBots.empty())
+        return;
+
+    _itemValueBudget += uint64(playerBots.size()) * diff;
+    uint64 visits = _itemValueBudget / ITEM_VALUE_CYCLE_MS;
+    if (!visits)
+        return;
+
+    _itemValueBudget -= visits * ITEM_VALUE_CYCLE_MS;
+    visits = std::min<uint64>(visits, playerBots.size());  // after a long tick, do not visit a bot two times
+
+    auto const start = std::chrono::steady_clock::now();
+    for (; visits; --visits)
+    {
+        auto itr = playerBots.upper_bound(_itemValueCursor);
+        if (itr == playerBots.end())
+        {
+            if (_itemValueCycleBots)
+                LOG_INFO("playerbots", "Item values: released {} of {} bots in one cycle, {} ms on the world thread",
+                         _itemValueCycleReleased, _itemValueCycleBots, _itemValueCycleUs / 1000);
+
+            _itemValueCycleBots = 0;
+            _itemValueCycleReleased = 0;
+            _itemValueCycleUs = 0;
+            itr = playerBots.begin();
+        }
+
+        _itemValueCursor = itr->first;
+        ++_itemValueCycleBots;
+        PlayerbotAI* botAI = GET_PLAYERBOT_AI(itr->second);
+        if (botAI && botAI->GetAiObjectContext())
+            _itemValueCycleReleased += botAI->GetAiObjectContext()->ReleaseItemValues();
+    }
+
+    _itemValueCycleUs += std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - start).count();
 }
 
 void RandomPlayerbotMgr::OnBotLoginInternal(Player* const bot)

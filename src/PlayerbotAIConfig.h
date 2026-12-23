@@ -382,6 +382,7 @@ public:
     bool BotActiveAloneSmartScale;
     uint32 BotActiveAloneSmartScaleDiffLimitFloor;
     uint32 BotActiveAloneSmartScaleDiffLimitCeiling;
+    uint32 BotActiveAloneSmartScalePercentile;  // 50-100; 100 = the slowest tick of the last 500
     uint32 BotActiveAloneSmartScaleWhenMinLevel;
     uint32 BotActiveAloneSmartScaleWhenMaxLevel;
     // DarkChaos: idle-bot cost switches (Playerbots.DCPerf.*), see playerbots.conf.dist.

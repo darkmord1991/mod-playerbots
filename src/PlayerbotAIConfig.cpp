@@ -736,6 +736,8 @@ bool PlayerbotAIConfig::Initialize()
     BotActiveAloneSmartScale = sConfigMgr->GetOption<bool>("Playerbots.botActiveAloneSmartScale", 1);
     BotActiveAloneSmartScaleDiffLimitFloor = sConfigMgr->GetOption<uint32>("Playerbots.botActiveAloneSmartScaleDiffLimitfloor", 50);
     BotActiveAloneSmartScaleDiffLimitCeiling = sConfigMgr->GetOption<uint32>("Playerbots.botActiveAloneSmartScaleDiffLimitCeiling", 200);
+    BotActiveAloneSmartScalePercentile = std::clamp<uint32>(
+        sConfigMgr->GetOption<uint32>("Playerbots.botActiveAloneSmartScalePercentile", 95), 50, 100);
     BotActiveAloneSmartScaleWhenMinLevel = sConfigMgr->GetOption<uint32>("Playerbots.botActiveAloneSmartScaleWhenMinLevel", 1);
     BotActiveAloneSmartScaleWhenMaxLevel = sConfigMgr->GetOption<uint32>("Playerbots.botActiveAloneSmartScaleWhenMaxLevel", 80);
     DCSlowIdleTriggers = sConfigMgr->GetOption<bool>("Playerbots.DCPerf.SlowIdleTriggers", false);
@@ -794,7 +796,7 @@ bool PlayerbotAIConfig::Initialize()
     AutoTeleportForLevel = sConfigMgr->GetOption<bool>("Playerbots.AutoTeleportForLevel", false);
     AutoDoQuests = sConfigMgr->GetOption<bool>("Playerbots.AutoDoQuests", true);
     EnableNewRpgStrategy = sConfigMgr->GetOption<bool>("Playerbots.EnableNewRpgStrategy", true);
-    RpgTargetSearchDistance = sConfigMgr->GetOption<float>("Playerbots.RpgTargetSearchDistance", 150.0f);
+    RpgTargetSearchDistance = sConfigMgr->GetOption<float>("Playerbots.RpgTargetSearchDistance", 75.0f);
     CollectDetailedQuestStats = sConfigMgr->GetOption<bool>("Playerbots.CollectDetailedQuestStats", false);
     EnableTravelNodes = sConfigMgr->GetOption<bool>("Playerbots.EnableTravelNodes", true);
     TravelNodeProbeSteps = sConfigMgr->GetOption<uint32>("Playerbots.TravelNodeProbeSteps", 10);

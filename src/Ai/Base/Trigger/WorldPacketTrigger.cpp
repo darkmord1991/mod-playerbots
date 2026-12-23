@@ -11,15 +11,15 @@ void WorldPacketTrigger::ExternalEvent(WorldPacket& revData, Player* eventOwner)
 {
     packet = revData;
     owner = eventOwner;
-    triggered = true;
+    externalEventPending = true;
 }
 
 Event WorldPacketTrigger::Check()
 {
-    if (!triggered)
+    if (!externalEventPending)
         return Event();
 
     return Event(getName(), packet, owner);
 }
 
-void WorldPacketTrigger::Reset() { triggered = false; }
+void WorldPacketTrigger::Reset() { externalEventPending = false; }

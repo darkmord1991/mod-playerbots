@@ -139,10 +139,14 @@ std::string const ObjectGuidListCalculatedValue::Format()
 
 Unit* UnitCalculatedValue::Get()
 {
+    // start() takes the name by value: copying it costs even while the monitor is off.
+    bool const perfMon = PerfMonitor::IsEnabled();
     if (checkInterval < 2)
     {
-        PerfMonitorOperation* pmo = sPerfMonitor.start(
-            PERF_MON_VALUE, this->getName(), this->context ? &this->context->performanceStack : nullptr);
+        PerfMonitorOperation* pmo = perfMon ? sPerfMonitor.start(PERF_MON_VALUE, this->getName(),
+                                                                 this->context ? &this->context->performanceStack
+                                                                               : nullptr)
+                                            : nullptr;
         value = Calculate();
         if (pmo)
             pmo->finish();
@@ -150,12 +154,14 @@ Unit* UnitCalculatedValue::Get()
     else
     {
         // getMSTime() wraps every ~49.7 days: keep uint32 so the compare wraps with it.
-        uint32 now = getMSTime();
+        uint32 const now = BotUpdateClock::NowMs();
         if (!lastCheckTime || now - lastCheckTime >= checkInterval)
         {
             lastCheckTime = now;
-            PerfMonitorOperation* pmo = sPerfMonitor.start(
-                PERF_MON_VALUE, this->getName(), this->context ? &this->context->performanceStack : nullptr);
+            PerfMonitorOperation* pmo = perfMon ? sPerfMonitor.start(PERF_MON_VALUE, this->getName(),
+                                                                     this->context ? &this->context->performanceStack
+                                                                                   : nullptr)
+                                                : nullptr;
             value = Calculate();
             if (pmo)
                 pmo->finish();

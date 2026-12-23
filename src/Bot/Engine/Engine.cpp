@@ -6,12 +6,16 @@
 
 #include "Engine.h"
 #include "Action.h"
+#include "BotUpdateClock.h"
 #include "Event.h"
+#include "MapTickStats.h"
 #include "PerfMonitor.h"
 #include "Playerbots.h"
 #include "Queue.h"
 #include "Strategy.h"
 #include "Timer.h"
+
+#include <optional>
 
 Engine::Engine(PlayerbotAI* botAI, AiObjectContext* factory) : PlayerbotAIAware(botAI), aiObjectContext(factory)
 {
@@ -103,6 +107,8 @@ void Engine::Reset()
     }
 
     triggers.clear();
+    _steadyTriggers.clear();
+    _steadyTriggersBuilt = false;
 
     for (Multiplier* multiplier : multipliers)
     {
@@ -179,6 +185,12 @@ bool Engine::DoNextAction(Unit* /*unit*/, uint32 /*depth*/, bool minimal)
         ActionNode* actionNode = queue.Pop();  // NOTE: Pop() deletes basket
         Action* action = InitializeAction(actionNode);
 
+        // DarkChaos: names the action for the path line of the map summary (DC.Perf.MapSummary.Paths), from its
+        // usefulness check to its execution; the name is only copied while that line is on.
+        std::optional<DarkChaos::PathCallSite> pathSite;
+        if (action && DarkChaos::PathCallSite::IsActive())
+            pathSite.emplace("A:", action->getName());
+
         if (!action)
         {
             LogAction("A:%s - UNKNOWN", actionNode->getName().c_str());
@@ -220,7 +232,11 @@ bool Engine::DoNextAction(Unit* /*unit*/, uint32 /*depth*/, bool minimal)
                     }
                 }
 
-                PerfMonitorOperation* pmo = sPerfMonitor.start(PERF_MON_ACTION, action->getName(), &aiObjectContext->performanceStack);
+                // start() takes the name by value: copying it costs even while the monitor is off.
+                PerfMonitorOperation* pmo =
+                    PerfMonitor::IsEnabled()
+                        ? sPerfMonitor.start(PERF_MON_ACTION, action->getName(), &aiObjectContext->performanceStack)
+                        : nullptr;
                 actionExecuted = ListenAndExecute(action, event);
                 if (pmo)
                     pmo->finish();
@@ -452,79 +468,149 @@ Strategy* Engine::GetStrategy(std::string const name)
 
 void Engine::ProcessTriggers(bool minimal)
 {
-    std::unordered_map<Trigger*, Event> fires;
-    uint32 now = getMSTime();
+    // Few triggers fire in one pass: a short list searched in order costs less than hashing every trigger checked.
+    std::vector<std::pair<Trigger*, Event>> fires;
+    auto const findFire = [&fires](Trigger* trigger)
+    {
+        for (auto& fire : fires)
+            if (fire.first == trigger)
+                return &fire.second;
+
+        return static_cast<Event*>(nullptr);
+    };
+    uint32 const now = BotUpdateClock::NowMs();
     // Out of combat, a bot that only the activity rotation keeps going checks its low-relevance triggers once a second
     // (PerfMon at 3,000 bots: 12.4% of bot AI time went to such checks). Ported from SquidBots (Zyth45/mod-playerbots
     // f62580cd).
     Player* const self = botAI ? botAI->GetBot() : nullptr;
     bool const slowIdle = sPlayerbotAIConfig.DCSlowIdleTriggers && self && !self->IsInCombat() &&
                           botAI->GetState() == BOT_STATE_NON_COMBAT && !botAI->IsForcedActive();
-    for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
+    // start() takes the trigger's name by value: copying it for every check costs even while the monitor is off.
+    bool const perfMon = PerfMonitor::IsEnabled();
+    // Checks one trigger. If it fires, it goes to the list.
+    auto const checkTrigger = [&](Trigger* trigger, float firstRelevance)
     {
-        TriggerNode* node = *i;
-        if (!node)
-            continue;
-
-        Trigger* trigger = node->getTrigger();
-        if (!trigger)
+        // A chat command or packet trigger with no event delivered would check empty: skip it, setting only the
+        // slow-idle stamp its check would have set (needCheck is always true for these every-tick triggers).
+        if (trigger->IsWaitingForExternalEvent())
         {
-            trigger = aiObjectContext->GetTrigger(node->getName());
-            node->setTrigger(trigger);
+            if (!minimal && slowIdle && firstRelevance < 100 &&
+                (!trigger->LastSlowCheck || getMSTimeDiff(trigger->LastSlowCheck, now) >= IN_MILLISECONDS))
+                trigger->LastSlowCheck = now;
+
+            return;
         }
 
-        if (!trigger)
-            continue;
-
-        if (fires.find(trigger) != fires.end())
-            continue;
+        if (findFire(trigger))
+            return;
 
         if (testMode || trigger->needCheck(now))
         {
-            if (minimal && node->getFirstRelevance() < 100)
-                continue;
+            if (minimal && firstRelevance < 100)
+                return;
 
-            if (slowIdle && node->getFirstRelevance() < 100)
+            if (slowIdle && firstRelevance < 100)
             {
                 if (trigger->LastSlowCheck && getMSTimeDiff(trigger->LastSlowCheck, now) < IN_MILLISECONDS)
-                    continue;
+                    return;
 
                 trigger->LastSlowCheck = now;
             }
 
             PerfMonitorOperation* pmo =
-                sPerfMonitor.start(PERF_MON_TRIGGER, trigger->getName(), &aiObjectContext->performanceStack);
+                perfMon ? sPerfMonitor.start(PERF_MON_TRIGGER, trigger->getName(), &aiObjectContext->performanceStack)
+                        : nullptr;
+            // DarkChaos: names the trigger for the path line of the map summary (DC.Perf.MapSummary.Paths)
+            std::optional<DarkChaos::PathCallSite> pathSite;
+            if (DarkChaos::PathCallSite::IsActive())
+                pathSite.emplace("T:", trigger->getName());
+
             Event event = trigger->Check();
+            pathSite.reset();
             if (pmo)
                 pmo->finish();
 
             if (!event)
-                continue;
+                return;
 
             if (trigger->IsBuffTrigger() && !trigger->IsDebuffTrigger())
                 botAI->forceRebuff.NoteBuffProposed();
 
-            fires[trigger] = event;
+            fires.emplace_back(trigger, event);
             LogAction("T:%s", trigger->getName().c_str());
+        }
+    };
+
+    // Most of a bot's triggers only wait for a chat command or a packet, and almost never get one. A pass looks at
+    // them only when an event came since the last pass that did, else it takes the short list. A pass over all
+    // triggers clears every event in this engine.
+    if (_steadyTriggersBuilt && !_externalEventCame)
+    {
+        for (SteadyTrigger const& steady : _steadyTriggers)
+            checkTrigger(steady.trigger, steady.firstRelevance);
+
+        if (!fires.empty())
+            for (SteadyTrigger const& steady : _steadyTriggers)
+                if (Event const* fired = findFire(steady.trigger))
+                    MultiplyAndPush(steady.node->getHandlers(), 0.0f, false, *fired, "trigger");
+
+        for (SteadyTrigger const& steady : _steadyTriggers)
+            if (!steady.trigger->IsWaitingForExternalEvent())
+                steady.trigger->Reset();
+
+        return;
+    }
+
+    _externalEventCame = false;
+    for (TriggerNode* node : triggers)
+    {
+        if (!node)
+            continue;
+
+        Trigger* trigger = node->getTrigger();
+        // A name with no trigger keeps having none (the context stores its first answer, a missing one too, and its
+        // creators are fixed at startup), so ask once, not every pass: strategies that name a trigger nobody
+        // registered ("high threat", "location stuck", "tank aoe", ...) did a locked name lookup per bot per tick.
+        if (!trigger && !node->IsTriggerLookedUp())
+        {
+            trigger = aiObjectContext->GetTrigger(node->getName());
+            node->setTrigger(trigger);
+        }
+
+        if (trigger)
+            checkTrigger(trigger, node->getFirstRelevance());
+    }
+
+    if (!fires.empty())
+    {
+        for (TriggerNode* node : triggers)
+        {
+            if (Event const* fired = findFire(node->getTrigger()))
+                MultiplyAndPush(node->getHandlers(), 0.0f, false, *fired, "trigger");
         }
     }
 
-    for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
+    // Reset() of a trigger waiting for an external event would only clear the flag that is already clear.
+    for (TriggerNode* node : triggers)
     {
-        TriggerNode* node = *i;
-        Trigger* trigger = node->getTrigger();
-        if (fires.find(trigger) == fires.end())
-            continue;
-
-        Event event = fires[trigger];
-        MultiplyAndPush(node->getHandlers(), 0.0f, false, event, "trigger");
-    }
-
-    for (std::vector<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
-    {
-        if (Trigger* trigger = (*i)->getTrigger())
+        if (Trigger* trigger = node->getTrigger(); trigger && !trigger->IsWaitingForExternalEvent())
             trigger->Reset();
     }
+
+    if (_steadyTriggersBuilt)
+        return;
+
+    // The loop above cleared all events, so every chat command and packet trigger waits now. One below relevance 100
+    // stays in the short list: the slow-idle rule sets its stamp.
+    for (TriggerNode* node : triggers)
+    {
+        Trigger* trigger = node->getTrigger();
+        if (trigger && (!trigger->IsWaitingForExternalEvent() || node->getFirstRelevance() < 100))
+            _steadyTriggers.push_back({node, trigger, node->getFirstRelevance()});
+    }
+
+    _steadyTriggers.shrink_to_fit();
+    _steadyTriggersBuilt = true;
 }
 
 void Engine::PushDefaultActions()

@@ -8,11 +8,13 @@
 #define PLAYERBOTS_VALUE_H
 
 #include "AiObject.h"
+#include "BotUpdateClock.h"
 #include "ObjectGuid.h"
 #include "PerfMonitor.h"
 #include "Timer.h"
 #include "Unit.h"
 #include <time.h>
+#include <typeinfo>
 #include <unordered_map>
 
 class PlayerbotAI;
@@ -30,6 +32,9 @@ public:
 
 struct CreatureData;
 
+template <class T>
+class Value;
+
 class UntypedValue : public AiNamedObject
 {
 public:
@@ -40,6 +45,29 @@ public:
     virtual std::string const Format() { return "?"; }
     virtual std::string const Save() { return "?"; }
     virtual bool Load([[maybe_unused]] std::string const value) { return false; }
+
+    // This object as a Value<T>. The value templates record their Value<T> base when built, which spares every
+    // lookup a dynamic_cast across the two bases; any other type still goes through the dynamic_cast.
+    template <class T>
+    Value<T>* AsValue()
+    {
+        if (_valueType && *_valueType == typeid(Value<T>))
+            return static_cast<Value<T>*>(_valueBase);
+
+        return dynamic_cast<Value<T>*>(this);
+    }
+
+protected:
+    template <class T>
+    void SetValueBase(Value<T>* base)
+    {
+        _valueBase = base;
+        _valueType = &typeid(Value<T>);
+    }
+
+private:
+    void* _valueBase = nullptr;
+    std::type_info const* _valueType = nullptr;
 };
 
 template <class T>
@@ -65,6 +93,7 @@ public:
               checkInterval == 1 ? 1 : (checkInterval < 100 ? checkInterval * IN_MILLISECONDS : checkInterval)),
           lastCheckTime(0)
     {
+        SetValueBase<T>(this);
     }
 
     virtual ~CalculatedValue() {}
@@ -79,7 +108,7 @@ public:
         else
         {
             // getMSTime() wraps every ~49.7 days: keep uint32 so the compare wraps with it.
-            uint32 now = getMSTime();
+            uint32 const now = BotUpdateClock::NowMs();
             if (!lastCheckTime || now - lastCheckTime >= checkInterval)
             {
                 lastCheckTime = now;
@@ -107,7 +136,7 @@ public:
         else
         {
             // getMSTime() wraps every ~49.7 days: keep uint32 so the compare wraps with it.
-            uint32 now = getMSTime();
+            uint32 const now = BotUpdateClock::NowMs();
             if (!lastCheckTime || now - lastCheckTime >= checkInterval)
             {
                 lastCheckTime = now;
@@ -152,10 +181,9 @@ public:
 
     T Get() override
     {
-        time_t now = time(0);
         if (!this->lastCheckTime)
         {
-            this->lastCheckTime = now;
+            this->lastCheckTime = time(nullptr);
             PerfMonitorScope scope(this->GetPerfData());
             this->value = this->Calculate();
         }
@@ -353,6 +381,7 @@ public:
     ManualSetValue(PlayerbotAI* botAI, T defaultValue, std::string const name = "value")
         : UntypedValue(botAI, name), value(defaultValue), defaultValue(defaultValue)
     {
+        SetValueBase<T>(this);
     }
 
     virtual ~ManualSetValue() {}

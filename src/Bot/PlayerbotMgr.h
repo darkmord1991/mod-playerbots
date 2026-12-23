@@ -10,6 +10,8 @@
 #include "ObjectGuid.h"
 #include "Player.h"
 #include "PlayerbotAIBase.h"
+#include <boost/unordered/unordered_flat_map.hpp>
+#include <functional>
 
 class ChatHandler;
 class PlayerbotAI;
@@ -132,8 +134,11 @@ private:
     PlayerbotsMgr(PlayerbotsMgr&&) = delete;
     PlayerbotsMgr& operator=(PlayerbotsMgr&&) = delete;
 
-    std::unordered_map<ObjectGuid, PlayerbotAIBase*> _playerbotsAIMap;
-    std::unordered_map<ObjectGuid, PlayerbotAIBase*> _playerbotsMgrMap;
+    // DarkChaos: open addressing. GetPlayerbotAI looks a bot up here for every GET_PLAYERBOT_AI and every packet sent
+    // to a bot (0.76% of the map threads with 4,000 bots, walking a bucket and a chain of nodes). Same contents and
+    // operations (find, emplace, erase); neither map is ever iterated. std::hash is kept, and boost mixes it.
+    boost::unordered_flat_map<ObjectGuid, PlayerbotAIBase*, std::hash<ObjectGuid>> _playerbotsAIMap;
+    boost::unordered_flat_map<ObjectGuid, PlayerbotAIBase*, std::hash<ObjectGuid>> _playerbotsMgrMap;
 };
 
 #define sPlayerbotsMgr PlayerbotsMgr::instance()

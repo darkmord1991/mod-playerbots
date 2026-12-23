@@ -61,6 +61,7 @@ void ExternalEventHelper::HandlePacket(std::map<uint16, std::string>& handlers, 
 
     WorldPacket p(packet);
     trigger->ExternalEvent(p, owner);
+    _eventGiven = true;
 }
 
 bool ExternalEventHelper::HandleCommand(std::string const name, std::string const param, Player* owner)
@@ -70,6 +71,7 @@ bool ExternalEventHelper::HandleCommand(std::string const name, std::string cons
         return false;
 
     trigger->ExternalEvent(param, owner);
+    _eventGiven = true;
 
     return true;
 }
