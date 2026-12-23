@@ -517,6 +517,12 @@ bool PlayerbotAIConfig::Initialize()
     UseFlyMountAtMinLevel = sConfigMgr->GetOption<int32>("Playerbots.UseFlyMountAtMinLevel", 60);
     UseFastFlyMountAtMinLevel = sConfigMgr->GetOption<int32>("Playerbots.UseFastFlyMountAtMinLevel", 70);
 
+    // A core option, not a playerbots one (src/server/scripts/DC/Progression/dc_mount_speed.cpp). Read quietly: a
+    // server without that script has no such key and keeps the stock Riding gate.
+    constexpr uint32 DC_MOUNT_SPEED_FOLLOW_RIDING = 2;
+    MountSpeedFollowsRiding =
+        sConfigMgr->GetOption<uint32>("DC.MountSpeed.RidingSkill", 0, false) == DC_MOUNT_SPEED_FOLLOW_RIDING;
+
     // stagger bot flightpath takeoff
     BotTaxiDelayMin = sConfigMgr->GetOption<uint32>("Playerbots.BotTaxiDelayMinMs", 350);
     BotTaxiDelayMax = sConfigMgr->GetOption<uint32>("Playerbots.BotTaxiDelayMaxMs", 5000);

@@ -24,6 +24,9 @@
 #include <algorithm>
 
 static constexpr float PARACHUTE_LAND_THRESHOLD = 15.0f;
+// The Riding rank each mount tier starts at: Apprentice for ground mounts, Expert for flyers.
+static constexpr uint32 RIDING_RANK_GROUND_TIER = 75;
+static constexpr uint32 RIDING_RANK_FLYING_TIER = 225;
 static constexpr uint32 MOUNT_STOP_HOLD_MS = 1000;
 static constexpr uint32 MOUNT_CAST_MARGIN_MS = 500;
 static constexpr int32 MOUNT_CAST_MAX_MS = 5000;
@@ -37,6 +40,10 @@ MountData CollectMountData(Player const* bot)
 {
     MountData data;
     uint32 const ridingSkill = bot->GetPureSkillValue(SKILL_RIDING);
+    // When the core rates mount speed by Riding alone, a mount of any tier the bot can ride runs at the bot's own
+    // Riding speed, so only the tier gate is left. Below Apprentice the core keeps a mount's own speed, so the full
+    // requirement still applies there.
+    bool const tierGateOnly = sPlayerbotAIConfig.MountSpeedFollowsRiding && ridingSkill >= RIDING_RANK_GROUND_TIER;
     for (auto& entry : bot->GetSpellMap())
     {
         uint32 spellId = entry.first;
@@ -46,19 +53,6 @@ MountData CollectMountData(Player const* bot)
 
         if (entry.second->State == PLAYERSPELL_REMOVED || !entry.second->Active || spellInfo->IsPassive())
             continue;
-
-        // The core casts a known mount without checking Riding.
-        if (PlayerbotSpellRepository::Instance().GetRequiredRidingSkill(spellInfo) > ridingSkill)
-            continue;
-
-        int32 effect1 = spellInfo->Effects[1].BasePoints;
-        int32 effect2 = spellInfo->Effects[2].BasePoints;
-
-        int32 speed = std::max(effect1, effect2);
-
-        // Update max speed if appropriate.
-        if (speed > data.maxSpeed)
-            data.maxSpeed = speed;  // In BG, clamp max speed to 99 later; here we just store the maximum found.
 
         // Determine index: flight if either effect has flight aura or specific mount ID.
         uint32 index = (spellInfo->Effects[1].ApplyAuraName == SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED ||
@@ -70,6 +64,24 @@ MountData CollectMountData(Player const* bot)
                         // TODO: Add other scaling mounts here if they have the same issue, or adjust above
                         // checks so that they are all correctly detected.
                         spellInfo->Id == 54729) ? 1 : 0;
+
+        // The core casts a known mount without checking Riding.
+        uint32 requiredSkill = PlayerbotSpellRepository::Instance().GetRequiredRidingSkill(spellInfo);
+        if (tierGateOnly)
+            requiredSkill = std::min(requiredSkill, index ? RIDING_RANK_FLYING_TIER : RIDING_RANK_GROUND_TIER);
+
+        if (requiredSkill > ridingSkill)
+            continue;
+
+        int32 effect1 = spellInfo->Effects[1].BasePoints;
+        int32 effect2 = spellInfo->Effects[2].BasePoints;
+
+        int32 speed = std::max(effect1, effect2);
+
+        // Update max speed if appropriate.
+        if (speed > data.maxSpeed)
+            data.maxSpeed = speed;  // In BG, clamp max speed to 99 later; here we just store the maximum found.
+
         data.allSpells[index][speed].push_back(spellId);
     }
     return data;
@@ -566,11 +578,9 @@ bool CheckMountStateAction::ShouldDismountForMaster(Player* master) const
     return !isMasterMounted && bot->IsMounted();
 }
 
-static bool BotCanUseFlyingMount(Player* bot)
+// The zone half of the flying check, without the bot's Riding skill: may this bot fly where it stands?
+static bool BotMayFlyHere(Player* bot)
 {
-    if (bot->GetPureSkillValue(SKILL_RIDING) < 225)
-        return false;
-
     // Same lookup order as SpellInfo::CheckLocation: area row first, zone row as fallback.
     AreaTableEntry const* area = sAreaTableStore.LookupEntry(bot->GetAreaId());
     if (!area)
@@ -581,8 +591,32 @@ static bool BotCanUseFlyingMount(Player* bot)
         return false;
 
     // Cold Weather Flying in Northrend plus every server-side rule hooked into the core
-    // (DarkChaos map flight licenses for maps 750/751).
+    // (DarkChaos map flight licenses for maps 750-753).
     return bot->canFlyInZone(bot->GetMapId(), bot->GetZoneId(), nullptr);
+}
+
+static bool BotCanUseFlyingMount(Player* bot)
+{
+    if (bot->GetPureSkillValue(SKILL_RIDING) < 225)
+        return false;
+
+    return BotMayFlyHere(bot);
+}
+
+static bool IsFlyingMountSpell(SpellInfo const* spellInfo)
+{
+    return spellInfo->Effects[1].ApplyAuraName == SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED ||
+           spellInfo->Effects[2].ApplyAuraName == SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED;
+}
+
+// Ground speed tier of a mount spell (its MOD_INCREASE_MOUNTED_SPEED base points), by Riding if it has none.
+static int32 GroundSpeedOf(SpellInfo const* spellInfo, int32 ridingSkill)
+{
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        if (spellInfo->Effects[i].ApplyAuraName == SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED)
+            return std::min(spellInfo->Effects[i].BasePoints, 99);
+
+    return (ridingSkill >= 150) ? 99 : 59;
 }
 
 int32 CheckMountStateAction::CalculateMasterMountSpeed(Player* master) const
@@ -600,17 +634,25 @@ int32 CheckMountStateAction::CalculateMasterMountSpeed(Player* master) const
     if (!noRealMaster && !bot->InBattleground())
     {
         auto auraEffects = master->GetAuraEffectsByType(SPELL_AURA_MOUNTED);
+        // Where the bot may not fly (a map flight license it lacks, or a master riding a flyer on the ground
+        // there), it follows a flying master on a ground mount; GetMountType picks the ground list to match.
+        bool const mayFly = BotMayFlyHere(bot);
         if (!auraEffects.empty())
         {
             SpellInfo const* masterSpell = auraEffects.front()->GetSpellInfo();
+            if (!mayFly && IsFlyingMountSpell(masterSpell))
+                return GroundSpeedOf(masterSpell, ridingSkill);
+
             int32 effect1 = masterSpell->Effects[1].BasePoints;
             int32 effect2 = masterSpell->Effects[2].BasePoints;
             return std::max(effect1, effect2);
         }
-        else if (masterInShapeshiftForm == FORM_FLIGHT_EPIC)
-            return 279;
-        else if (masterInShapeshiftForm == FORM_FLIGHT)
-            return 149;
+        else if (masterInShapeshiftForm == FORM_FLIGHT_EPIC || masterInShapeshiftForm == FORM_FLIGHT)
+        {
+            if (!mayFly)
+                return (ridingSkill >= 150) ? 99 : 59;
+            return masterInShapeshiftForm == FORM_FLIGHT_EPIC ? 279 : 149;
+        }
         return 59;  // walk pace
     }
 
@@ -631,15 +673,12 @@ uint32 CheckMountStateAction::GetMountType(Player* master) const
     if (noRealMaster)
         return (!bot->InBattleground() && BotCanUseFlyingMount(bot)) ? 1 : 0;
 
+    // A flying master where the bot may not fly: follow on a ground mount (see CalculateMasterMountSpeed).
     auto auraEffects = master->GetAuraEffectsByType(SPELL_AURA_MOUNTED);
     if (!auraEffects.empty())
-    {
-        SpellInfo const* masterSpell = auraEffects.front()->GetSpellInfo();
-        return (masterSpell->Effects[1].ApplyAuraName == SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED ||
-                masterSpell->Effects[2].ApplyAuraName == SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED) ? 1 : 0;
-    }
+        return (IsFlyingMountSpell(auraEffects.front()->GetSpellInfo()) && BotMayFlyHere(bot)) ? 1 : 0;
     else if (masterInShapeshiftForm == FORM_FLIGHT || masterInShapeshiftForm == FORM_FLIGHT_EPIC)
-        return 1;
+        return BotMayFlyHere(bot) ? 1 : 0;
 
     return 0;
 }

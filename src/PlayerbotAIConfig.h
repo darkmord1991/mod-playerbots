@@ -533,6 +533,9 @@ public:
     uint32 UseFastGroundMountAtMinLevel;
     uint32 UseFlyMountAtMinLevel;
     uint32 UseFastFlyMountAtMinLevel;
+    // DarkChaos: the core rates mount speed by Riding skill alone (DC.MountSpeed.RidingSkill = 2), so a mount
+    // that needs more Riding than the bot has still only runs at the bot's own Riding speed.
+    bool MountSpeedFollowsRiding;
 
     // stagger flightpath takeoff
     uint32 BotTaxiDelayMin;

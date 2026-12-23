@@ -265,6 +265,9 @@ Playerbots.BotRepairWhenSummon = 1
 
 # Defines at what level a bot will naturally use its 60% ground mount
 # Note: was level 20 during WotLK, 30 during TBC, 40 during Vanilla
+# DarkChaos: with the core option DC.MountSpeed.RidingSkill = 2 (mount speed follows Riding), a bot with
+#            Apprentice Riding rides any ground mount it knows (Expert: any flyer) at its own Riding speed, and the
+#            DCCosmetics grant at this level draws from every ground mount instead of only the 60% ones.
 # Default: 20
 Playerbots.UseGroundMountAtMinLevel = 20
 
@@ -3614,7 +3617,8 @@ Playerbots.DCCosmetics.Mounts.PerTier = 3
 # players keep the custom ones. 0 = no limit.
 Playerbots.DCCosmetics.Mounts.MaxSpellId = 0
 
-# Let bots summon a non-combat pet from acore_world.dc_pet_definitions.
+# Let bots summon a non-combat pet from acore_world.dc_pet_definitions. A bot
+# has its companion only while a real player is near enough to see it.
 Playerbots.DCCosmetics.Companions.Enable = 1
 
 # Percentage of bots that carry a companion at all.

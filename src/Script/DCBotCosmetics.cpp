@@ -8,9 +8,12 @@
  *                         from the DC catalog (acore_world.dc_mount_definitions),
  *                         bucketed into the same four tiers CheckMountStateAction
  *                         already understands, so the existing mount AI picks
- *                         among them unchanged.
+ *                         among them unchanged. When the core rates mount speed
+ *                         by Riding alone (DC.MountSpeed.RidingSkill = 2), the
+ *                         slow tiers draw from every ground / flying mount.
  *   - Companions ........ a share of bots carry a random non-combat pet from
- *                         acore_world.dc_pet_definitions.
+ *                         acore_world.dc_pet_definitions, but only while a real
+ *                         player is near.
  *   - Warlock minions ... imp/voidwalker/succubus/felhunter/felguard/doomguard
  *                         get a random display from the module's own
  *                         acore_playerbots.playerbots_demon_skins.
@@ -40,6 +43,7 @@
 #include "DBCStores.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
+#include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Pet.h"
@@ -48,6 +52,7 @@
 #include "SharedDefines.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "Timer.h"
 
 #include <algorithm>
 #include <array>
@@ -135,6 +140,11 @@ namespace
     };
 
     std::array<std::vector<uint32>, MOUNT_TIER_MAX> s_mountPool;
+    // Every ground / every flying mount, slow and fast together. Used for the slow tiers when the core rates mount
+    // speed by Riding alone: a mount's own speed no longer matters once the bot can ride its tier, so a level 20 bot
+    // can draw from the whole catalog instead of the few dozen stock 60% mounts.
+    std::vector<uint32> s_groundMounts;
+    std::vector<uint32> s_flyingMounts;
 
     // dc_mount_definitions.class_mask is 0 on every row, so the handful of
     // genuinely class-locked mounts are gated here instead. A bot of the wrong
@@ -160,6 +170,9 @@ namespace
     {
         for (auto& tier : s_mountPool)
             tier.clear();
+
+        s_groundMounts.clear();
+        s_flyingMounts.clear();
 
         QueryResult result = WorldDatabase.Query("SELECT spell_id FROM dc_mount_definitions");
         if (!result)
@@ -212,6 +225,7 @@ namespace
                 tier = speed >= 99 ? MOUNT_TIER_GROUND_FAST : MOUNT_TIER_GROUND_SLOW;
 
             s_mountPool[tier].push_back(spellId);
+            (flying ? s_flyingMounts : s_groundMounts).push_back(spellId);
         } while (result->NextRow());
 
         LOG_INFO("playerbots",
@@ -380,6 +394,21 @@ namespace
         }
     }
 
+    std::vector<uint32> const& MountPoolFor(MountTier tier)
+    {
+        // CheckMountStateAction only lets a bot ride a mount above its Riding under the same setting, so the
+        // grant and the mount AI agree on what a low-level bot may use.
+        if (!sPlayerbotAIConfig.MountSpeedFollowsRiding)
+            return s_mountPool[tier];
+
+        switch (tier)
+        {
+            case MOUNT_TIER_GROUND_SLOW: return s_groundMounts;
+            case MOUNT_TIER_FLY_SLOW:    return s_flyingMounts;
+            default:                     return s_mountPool[tier];
+        }
+    }
+
     bool MountAllowedForClass(uint32 spellId, uint8 playerClass)
     {
         auto it = s_classLockedMounts.find(spellId);
@@ -397,7 +426,7 @@ namespace
 
         for (uint8 tier = MOUNT_TIER_GROUND_SLOW; tier < MOUNT_TIER_MAX; ++tier)
         {
-            std::vector<uint32> const& pool = s_mountPool[tier];
+            std::vector<uint32> const& pool = MountPoolFor(MountTier(tier));
             if (pool.empty() || level < MinLevelForTier(MountTier(tier)))
                 continue;
 
@@ -441,24 +470,32 @@ namespace
         return PickFrom(s_companionPool, guid, COMPANION_SALT + 1);
     }
 
-    void SummonCompanion(Player* bot)
+    // Returns true if the bot cast the summon spell.
+    bool SummonCompanion(Player* bot)
     {
-        // OnPlayerUpdateZone also fires while a teleport is still settling, so
-        // do not push a summon into a half-applied map change.
+        // Do not push a summon into a half-applied map change.
         if (!bot->IsInWorld() || bot->IsBeingTeleported() || !bot->IsAlive() || bot->IsInCombat())
-            return;
+            return false;
+
+        // A companion that appears in the air or on a moving ship is left behind.
+        if (bot->IsInFlight() || bot->IsFlying() || bot->GetTransport())
+            return false;
 
         if (!bot->GetCritterGUID().IsEmpty())
-            return;
+            return false;
 
         // A battleground is forty bots in one place already; forty companions
-        // on top is clutter nobody asked for, and the zone-change hook below
-        // would otherwise re-summon one right after the port in.
+        // on top is clutter nobody asked for, and the check below would
+        // otherwise re-summon one right after the port in.
         if (!s_cfg.companionsInBg && (bot->InBattleground() || bot->InArena()))
-            return;
+            return false;
 
-        if (uint32 spellId = CompanionSpellFor(bot))
-            bot->CastSpell(bot, spellId, true);
+        uint32 spellId = CompanionSpellFor(bot);
+        if (!spellId)
+            return false;
+
+        bot->CastSpell(bot, spellId, true);
+        return true;
     }
 
     // Sends a companion that survived the port into a battleground home. Class
@@ -475,6 +512,120 @@ namespace
         // Companions are TempSummons; DespawnOrUnsummon routes them through
         // UnSummon, which also clears the owner's critter slot.
         critter->DespawnOrUnsummon();
+    }
+
+    // ------------------------------------------------------------------------
+    // Companions near real players
+    //
+    // A companion is only there to look at, but each one costs path, movement
+    // and visibility work on its map thread. So a bot has its companion only
+    // while a real player can see it, or can come into sight of it soon.
+    // ------------------------------------------------------------------------
+    constexpr uint32 COMPANION_CHECK_INTERVAL_MS = 2000;
+    // A companion can die or get lost. The bot summons it again, but not more than once in this time.
+    constexpr uint32 COMPANION_RETRY_MS = 30000;
+    // A real player who logs in to a city must not cause a hundred summons in one tick.
+    constexpr uint32 COMPANION_SUMMONS_PER_CHECK = 25;
+    // Both go on top of the visibility range of the map. The fastest mounts fly
+    // about 60 yards between two checks, so the companion is there in time.
+    constexpr float COMPANION_SUMMON_MARGIN = 60.0f;
+    constexpr float COMPANION_DISMISS_MARGIN = 100.0f;
+
+    using ViewerMap = std::unordered_map<Map const*, std::vector<Position>>;
+
+    // The bots with a companion from this file and the time of the summon. World thread only.
+    std::unordered_map<ObjectGuid, uint32> s_companionOwners;
+
+    // Every real player counts, also a GM in invisible mode: what matters is who looks.
+    ViewerMap CollectViewers()
+    {
+        ViewerMap viewers;
+        if (!s_cfg.enabled || !s_cfg.companions)
+            return viewers;
+
+        for (Player* player : sRandomPlayerbotMgr.GetPlayers())
+            if (player && player->IsInWorld() && (IsRealPlayer(player) || IsSelfBot(player)))
+                viewers[player->GetMap()].push_back(player->GetPosition());
+
+        return viewers;
+    }
+
+    bool IsNearViewer(std::vector<Position> const& viewers, Player const* bot, float range)
+    {
+        return std::any_of(viewers.begin(), viewers.end(), [bot, range](Position const& viewer)
+                           { return bot->GetExactDist2dSq(viewer) <= range * range; });
+    }
+
+    void DismissUnseenCompanions(ViewerMap const& viewers)
+    {
+        uint32 const now = getMSTime();
+
+        for (auto itr = s_companionOwners.begin(); itr != s_companionOwners.end();)
+        {
+            Player* bot = ObjectAccessor::FindConnectedPlayer(itr->first);
+            if (!bot)
+            {
+                itr = s_companionOwners.erase(itr);
+                continue;
+            }
+
+            // The bot is between two maps. Look at it again when it arrived.
+            if (!bot->IsInWorld())
+            {
+                ++itr;
+                continue;
+            }
+
+            if (bot->GetCritterGUID().IsEmpty())
+            {
+                if (getMSTimeDiff(itr->second, now) >= COMPANION_RETRY_MS)
+                    itr = s_companionOwners.erase(itr);
+                else
+                    ++itr;
+
+                continue;
+            }
+
+            Map const* map = bot->GetMap();
+            auto const viewersHere = viewers.find(map);
+            float const range = map->GetVisibilityRange() + COMPANION_DISMISS_MARGIN;
+            if (viewersHere == viewers.end() || !IsNearViewer(viewersHere->second, bot, range))
+            {
+                // The entry stays until the companion is gone. The bot can then get it back at once.
+                DismissCompanion(bot);
+                itr->second = now - COMPANION_RETRY_MS;
+            }
+
+            ++itr;
+        }
+    }
+
+    void SummonSeenCompanions(ViewerMap const& viewers)
+    {
+        uint32 summons = 0;
+
+        for (auto const& [map, viewersHere] : viewers)
+        {
+            float const range = map->GetVisibilityRange() + COMPANION_SUMMON_MARGIN;
+            for (MapReference const& ref : map->GetPlayers())
+            {
+                // The cheap tests come first: most bots here have no companion or are too far away.
+                Player* bot = ref.GetSource();
+                if (!bot || !CompanionSpellFor(bot) || !IsNearViewer(viewersHere, bot, range))
+                    continue;
+
+                // A person who lets the AI play the own character chooses the pet alone.
+                if (s_companionOwners.contains(bot->GetGUID()) || !IsBot(bot) || IsSelfBot(bot))
+                    continue;
+
+                if (!SummonCompanion(bot))
+                    continue;
+
+                s_companionOwners[bot->GetGUID()] = getMSTime();
+                if (++summons >= COMPANION_SUMMONS_PER_CHECK)
+                    return;
+            }
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -566,7 +717,8 @@ namespace
     {
     public:
         DCBotCosmeticsWorldScript()
-            : WorldScript("DCBotCosmeticsWorldScript", { WORLDHOOK_ON_AFTER_CONFIG_LOAD, WORLDHOOK_ON_STARTUP }) {}
+            : WorldScript("DCBotCosmeticsWorldScript",
+                          { WORLDHOOK_ON_AFTER_CONFIG_LOAD, WORLDHOOK_ON_STARTUP, WORLDHOOK_ON_UPDATE }) {}
 
         void OnAfterConfigLoad(bool reload) override
         {
@@ -585,6 +737,23 @@ namespace
         {
             LoadPools();
         }
+
+        // The map threads are idle here, so the check may touch bots on every map.
+        void OnUpdate(uint32 diff) override
+        {
+            _companionTimer += diff;
+            if (_companionTimer < COMPANION_CHECK_INTERVAL_MS)
+                return;
+
+            _companionTimer = 0;
+
+            ViewerMap const viewers = CollectViewers();
+            DismissUnseenCompanions(viewers);
+            SummonSeenCompanions(viewers);
+        }
+
+    private:
+        uint32 _companionTimer = 0;
     };
 
     class DCBotCosmeticsPlayerScript : public PlayerScript
@@ -592,7 +761,7 @@ namespace
     public:
         DCBotCosmeticsPlayerScript()
             : PlayerScript("DCBotCosmeticsPlayerScript",
-                           { PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_LEVEL_CHANGED, PLAYERHOOK_ON_UPDATE_ZONE }) {}
+                           { PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_LEVEL_CHANGED }) {}
 
         void OnPlayerLogin(Player* player) override
         {
@@ -601,7 +770,6 @@ namespace
 
             LoadPools();
             GrantMounts(player);
-            SummonCompanion(player);
         }
 
         void OnPlayerLevelChanged(Player* player, uint8 /*oldlevel*/) override
@@ -612,16 +780,6 @@ namespace
             // A new level can unlock a mount tier the bot did not qualify for at
             // login. GrantMounts is idempotent, so this stays cheap.
             GrantMounts(player);
-        }
-
-        void OnPlayerUpdateZone(Player* player, uint32 /*newZone*/, uint32 /*newArea*/) override
-        {
-            if (!s_cfg.enabled || !IsBot(player))
-                return;
-
-            // Critters do not survive every teleport; re-summon on the next zone
-            // change if the slot went empty.
-            SummonCompanion(player);
         }
     };
 
