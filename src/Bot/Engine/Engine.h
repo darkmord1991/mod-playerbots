@@ -109,6 +109,8 @@ protected:
     bool MultiplyAndPush(std::vector<NextAction> const& actions, float forceRelevance, bool skipPrerequisites,
                          Event const& event, char const* pushType);
     void Reset();
+    // Clears what Init() collects from the strategies, and keeps the queued actions.
+    void ClearStrategyData();
     void ProcessTriggers(bool minimal);
     void PushAgain(ActionNode* actionNode, float relevance, Event event);
     virtual Action* InitializeAction(ActionNode* actionNode);
