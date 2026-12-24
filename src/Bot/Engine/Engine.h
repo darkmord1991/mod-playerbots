@@ -98,7 +98,7 @@ public:
 private:
     std::string const ResolveStrategyName(std::string const name);
     void PushDefaultActions();
-    ActionNode* CreateActionNode(std::string const name);
+    ActionNode* CreateActionNode(std::string const& name);
 
     void LogValues();
 
@@ -106,8 +106,8 @@ private:
 
 protected:
     void LogAction(char const* format, ...);
-    bool MultiplyAndPush(std::vector<NextAction> actions, float forceRelevance, bool skipPrerequisites, Event event,
-                         char const* pushType);
+    bool MultiplyAndPush(std::vector<NextAction> const& actions, float forceRelevance, bool skipPrerequisites,
+                         Event const& event, char const* pushType);
     void Reset();
     void ProcessTriggers(bool minimal);
     void PushAgain(ActionNode* actionNode, float relevance, Event event);

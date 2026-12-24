@@ -283,7 +283,7 @@ bool Engine::DoNextAction(Unit* /*unit*/, uint32 /*depth*/, bool minimal)
     return actionExecuted;
 }
 
-ActionNode* Engine::CreateActionNode(std::string const name)
+ActionNode* Engine::CreateActionNode(std::string const& name)
 {
     ActionNode* node = actionNodeFactories.GetContextObject(name, botAI);
     if (node)
@@ -296,16 +296,16 @@ ActionNode* Engine::CreateActionNode(std::string const name)
 }
 
 bool Engine::MultiplyAndPush(
-    std::vector<NextAction> actions,
+    std::vector<NextAction> const& actions,
     float forceRelevance,
     bool skipPrerequisites,
-    Event event,
+    Event const& event,
     char const* pushType
 )
 {
     bool pushed = false;
 
-    for (NextAction nextAction : actions)
+    for (NextAction const& nextAction : actions)
     {
         ActionNode* action = this->CreateActionNode(nextAction.getName());
 

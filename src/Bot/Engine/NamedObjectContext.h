@@ -8,6 +8,10 @@
 #define PLAYERBOTS_NAMEDOBJECTCONTEXT_H
 
 #include "Common.h"
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <deque>
 #include <functional>
 #include <list>
 #include <mutex>
@@ -27,6 +31,88 @@ struct NamedObjectNameHash
     using is_transparent = void;
 
     size_t operator()(std::string_view name) const noexcept { return std::hash<std::string_view>{}(name); }
+};
+
+// Small numbers for object names, the same for all bots, in the order of first use. A list keeps its objects by this
+// number too, so most lookups end with one read of a small array: no lock, no search in the bot's own map.
+class NamedObjectIds
+{
+public:
+    static constexpr uint32 MAX_IDS = 512;
+
+    // MAX_IDS for a name that has no number.
+    uint32 Find(std::string_view name) const noexcept
+    {
+        for (size_t slot = FirstSlot(name);; slot = (slot + 1) % SLOTS)
+        {
+            Entry const* const entry = _slots[slot].load(std::memory_order_acquire);
+            if (!entry)
+                return MAX_IDS;
+
+            if (entry->name == name)
+                return entry->id;
+        }
+    }
+
+    uint32 FindOrAdd(std::string_view name)
+    {
+        if (_full.load(std::memory_order_relaxed) || HasNumericQualifier(name))
+            return Find(name);
+
+        std::lock_guard<std::mutex> lock(_mutex);
+        uint32 const known = Find(name);
+        if (known != MAX_IDS || _entries.size() >= MAX_IDS)
+            return known;
+
+        _entries.push_back({static_cast<uint32>(_entries.size()), std::string(name)});
+        size_t slot = FirstSlot(name);
+        while (_slots[slot].load(std::memory_order_relaxed))
+            slot = (slot + 1) % SLOTS;
+
+        _slots[slot].store(&_entries.back(), std::memory_order_release);
+        _full.store(_entries.size() >= MAX_IDS, std::memory_order_relaxed);
+        return _entries.back().id;
+    }
+
+private:
+    struct Entry
+    {
+        uint32 id;
+        std::string name;
+    };
+
+    static constexpr size_t SLOTS = MAX_IDS * 4;  // never more than a quarter full, so a search is short and ends
+
+    // From the length and the first and last 8 bytes; Find() compares the full name.
+    static size_t FirstSlot(std::string_view name) noexcept
+    {
+        uint64 first = 0;
+        uint64 last = 0;
+        if (name.size() >= sizeof(uint64))
+        {
+            std::memcpy(&first, name.data(), sizeof(uint64));
+            std::memcpy(&last, name.data() + name.size() - sizeof(uint64), sizeof(uint64));
+        }
+        else
+            for (char const c : name)
+                first = (first << 8) | static_cast<uint8>(c);
+
+        uint64 const mixed = (first ^ (last * 0x9E3779B97F4A7C15ULL) ^ name.size()) * 0xD6E8FEB86659FD93ULL;
+        return static_cast<size_t>(mixed >> 32) % SLOTS;
+    }
+
+    // "item usage::1234": there are thousands of these, and each is used only for a short time.
+    static bool HasNumericQualifier(std::string_view name) noexcept
+    {
+        size_t const found = name.find("::");
+        return found != std::string_view::npos && found + 2 < name.size() && name[found + 2] >= '0' &&
+               name[found + 2] <= '9';
+    }
+
+    std::array<std::atomic<Entry const*>, SLOTS> _slots{};
+    std::atomic<bool> _full{false};
+    std::mutex _mutex;
+    std::deque<Entry> _entries;  // an entry never moves and never changes
 };
 
 class Qualified
@@ -220,6 +306,19 @@ public:
 
     T* GetContextObject(std::string_view name, PlayerbotAI* botAI)
     {
+        if (uint32 const id = _ids.Find(name); id != NamedObjectIds::MAX_IDS)
+            if (T* object = _byId[id].load(std::memory_order_acquire))
+                return object;
+
+        T* const object = FindOrCreate(name, botAI);
+        if (uint32 const id = _ids.FindOrAdd(name); id != NamedObjectIds::MAX_IDS)
+            _byId[id].store(object, std::memory_order_release);
+
+        return object;
+    }
+
+    T* FindOrCreate(std::string_view name, PlayerbotAI* botAI)
+    {
         {
             std::shared_lock<std::shared_mutex> lock(createdLock);
             auto const itr = created.find(name);
@@ -254,6 +353,9 @@ public:
                 ++itr;
                 continue;
             }
+
+            if (uint32 const id = _ids.Find(itr->first); id != NamedObjectIds::MAX_IDS)
+                _byId[id].store(nullptr, std::memory_order_release);
 
             delete itr->second;
             itr = created.erase(itr);
@@ -305,6 +407,10 @@ public:
 
         return result;
     }
+
+private:
+    inline static NamedObjectIds _ids;
+    std::array<std::atomic<T*>, NamedObjectIds::MAX_IDS> _byId{};  // the objects of `created` whose name has a number
 };
 
 template <class T>
@@ -321,25 +427,17 @@ public:
             delete *i;
     }
 
-    T* create(std::string name, PlayerbotAI* botAI)
+    T* create(std::string const& name, PlayerbotAI* botAI)
     {
-        size_t found = name.find("::");
-        std::string qualifier;
-        if (found != std::string::npos)
-        {
-            qualifier = name.substr(found + 2);
-            name = name.substr(0, found);
-        }
-
-        if (creators.find(name) == creators.end())
+        size_t const found = name.find("::");
+        auto const itr = creators.find(found == std::string::npos ? name : name.substr(0, found));
+        if (itr == creators.end())
             return nullptr;
 
-        ObjectCreator const& creator = creators[name];
-
-        T* object = creator(botAI);
-        Qualified* q = dynamic_cast<Qualified*>(object);
-        if (q && found != std::string::npos)
-            q->Qualify(qualifier);
+        T* object = itr->second(botAI);
+        if (found != std::string::npos)
+            if (Qualified* q = dynamic_cast<Qualified*>(object))
+                q->Qualify(name.substr(found + 2));
 
         return object;
     }

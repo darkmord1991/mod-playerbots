@@ -14,6 +14,8 @@
 #include "Strategy.h"
 #include "Trigger.h"
 #include "Value.h"
+#include <algorithm>
+#include <array>
 #include <sstream>
 #include <string>
 
@@ -53,9 +55,22 @@ public:
     template <class T>
     Value<T>* GetValue(std::string_view name, std::string_view param)
     {
+        constexpr std::string_view SEPARATOR = "::";
+        size_t const size = name.size() + SEPARATOR.size() + param.size();
+
+        // Almost every key fits here, so the lookup allocates nothing.
+        std::array<char, 96> buffer;
+        if (size <= buffer.size())
+        {
+            char* end = std::copy(name.begin(), name.end(), buffer.data());
+            end = std::copy(SEPARATOR.begin(), SEPARATOR.end(), end);
+            std::copy(param.begin(), param.end(), end);
+            return GetValue<T>(std::string_view(buffer.data(), size));
+        }
+
         std::string key;
-        key.reserve(name.size() + 2 + param.size());
-        key.append(name).append("::").append(param);
+        key.reserve(size);
+        key.append(name).append(SEPARATOR).append(param);
         return GetValue<T>(std::string_view(key));
     }
 

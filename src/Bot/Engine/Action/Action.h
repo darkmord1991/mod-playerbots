@@ -20,8 +20,8 @@ public:
     NextAction(std::string const name, float relevance = 0.0f)
         : relevance(relevance), name(name) {}  // name after relevance - whipowill
 
-    std::string const getName() { return name; }
-    float getRelevance() { return relevance; }
+    std::string const& getName() const { return name; }
+    float getRelevance() const { return relevance; }
 
     static std::vector<NextAction> merge(std::vector<NextAction> const& what, std::vector<NextAction> const& with)
     {
@@ -122,16 +122,16 @@ public:
     ) :
     name(std::move(name)),
     action(nullptr),
-    continuers(continuers),
-    alternatives(alternatives),
-    prerequisites(prerequisites)
+    continuers(std::move(continuers)),
+    alternatives(std::move(alternatives)),
+    prerequisites(std::move(prerequisites))
     {}
 
     virtual ~ActionNode() = default;
 
     Action* getAction() { return action; }
     void setAction(Action* action) { this->action = action; }
-    const std::string getName() { return name; }
+    std::string const& getName() const { return name; }
 
     std::vector<NextAction> getContinuers()
     {
@@ -157,7 +157,7 @@ private:
 class ActionBasket
 {
 public:
-    ActionBasket(ActionNode* action, float relevance, bool skipPrerequisites, Event event);
+    ActionBasket(ActionNode* action, float relevance, bool skipPrerequisites, Event const& event);
 
     virtual ~ActionBasket(void) {}
 
