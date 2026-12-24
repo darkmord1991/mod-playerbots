@@ -141,7 +141,7 @@ SpecialSpot FindSettingSunSpot(Player* bot, SpecialSpot const& /*last*/)
 
     FireLines lines;
     for (Player* member : GetOtherMembers(bot))
-        if (member->HasAura(SPELL_SABOTAGE))
+        if (HasSpellAura(member, SPELL_SABOTAGE))
             lines.crosses.push_back(member->GetPosition());
 
     std::list<Creature*> balls;
@@ -151,11 +151,12 @@ SpecialSpot FindSettingSunSpot(Player* bot, SpecialSpot const& /*last*/)
             lines.balls.push_back(ball->GetPosition());
 
     // Not all the time: between two of them everybody fights as usual.
-    if (lines.crosses.empty() && lines.balls.empty() && !bot->HasAura(SPELL_SABOTAGE) && !IsWorldInFlamesNear(boss))
+    if (lines.crosses.empty() && lines.balls.empty() && !HasSpellAura(bot, SPELL_SABOTAGE) &&
+        !IsWorldInFlamesNear(boss))
         return {};
 
     for (Creature* munition : GetLiving(bot, NPC_STABLE_MUNITION, 60.0f))
-        if (munition->HasAura(SPELL_STABLE_MUNITION))
+        if (HasSpellAura(munition, SPELL_STABLE_MUNITION))
             lines.crosses.push_back(munition->GetPosition());
 
     // The own place first, if the bot reaches him from there: it only moves for fewer lines, and then to the nearest

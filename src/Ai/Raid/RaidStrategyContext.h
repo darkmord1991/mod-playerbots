@@ -18,6 +18,7 @@
 #include "KaraStrategy.h"
 #include "MCStrategy.h"
 #include "MagStrategy.h"
+#include "MopCommonStrategy.h"
 #include "NaxxStrategy.h"
 #include "OSStrategy.h"
 #include "OnyStrategy.h"
@@ -58,6 +59,13 @@ public:
         creators["onyxia"] = &RaidStrategyContext::onyxia;
         creators["icc"] = &RaidStrategyContext::icc;
         creators["rs"] = &RaidStrategyContext::rs;
+
+        // Mists of Pandaria (DarkChaos ports)
+        creators["mop-tes"] = &RaidStrategyContext::mop_tes;  // Terrace of Endless Spring
+        creators["mop-msv"] = &RaidStrategyContext::mop_msv;  // Mogu'shan Vaults
+        creators["mop-hof"] = &RaidStrategyContext::mop_hof;  // Heart of Fear
+        creators["mop-tot"] = &RaidStrategyContext::mop_tot;  // Throne of Thunder
+        creators["mop-soo"] = &RaidStrategyContext::mop_soo;  // Siege of Orgrimmar
     }
 
 private:
@@ -83,6 +91,11 @@ private:
     static Strategy* ulduar(PlayerbotAI* botAI) { return new RaidUlduarStrategy(botAI); }
     static Strategy* icc(PlayerbotAI* botAI) { return new RaidIccStrategy(botAI); }
     static Strategy* rs(PlayerbotAI* botAI) { return new RaidRsStrategy(botAI); }
+    static Strategy* mop_tes(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-tes"); }
+    static Strategy* mop_msv(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-msv"); }
+    static Strategy* mop_hof(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-hof"); }
+    static Strategy* mop_tot(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-tot"); }
+    static Strategy* mop_soo(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-soo"); }
 };
 
 #endif

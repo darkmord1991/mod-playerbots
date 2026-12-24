@@ -1018,6 +1018,12 @@ namespace
         });
     }
 
+    // The clear is over, but it went past something it could not do, and bosses are left.
+    bool IsPartial(Run const& run)
+    {
+        return run.skips && run.bossesRemaining && run.bossesRemaining != std::numeric_limits<size_t>::max();
+    }
+
     // Removes the run from the registry, stops its clear, disbands its group and sends every bot
     // back to where it was recruited. A keystone run must already be over.
     void TearDown(uint32 runId, std::string const& reason, bool cleared)
@@ -1034,7 +1040,7 @@ namespace
             for (Member const& member : run.members)
                 sMemberRun.erase(member.guid);
 
-            if (cleared)
+            if (cleared && !IsPartial(run))
                 ++sTotals.cleared;
             ++sTotals.ended;
         }
@@ -1354,6 +1360,12 @@ namespace
     // reaching ground it has not stood on since the target began. A long single-boss wing (the Armory has
     // only Herod) keeps one target for the whole run while the tank clears its way down the halls; a dead-end
     // route walked again, or a fight in one place (Warp Splinter's saplings), covers no new ground.
+    // A raid has some twenty objectives, a dungeon about five.
+    uint32 GetMaxSkips(Run const& run, Config const& cfg)
+    {
+        return cfg.clearMaxSkips * (run.spec.raid ? 2 : 1);
+    }
+
     std::string WatchClearTarget(Run& run, DCBotRunEngine::Hooks const& engine,
         DCBotRunEngine::ClearStatus const& status, Config const& cfg, uint32 elapsedMs, Player* tank, Player* owner)
     {
@@ -1377,29 +1389,34 @@ namespace
         }
 
         run.clearTargetMs += elapsedMs;
-        uint32 const limitMs = cfg.clearTargetMinutes * MINUTE * IN_MILLISECONDS;
+        // A raid may need many attempts at one boss.
+        uint32 const minutes = cfg.clearTargetMinutes * (run.spec.raid ? 3 : 1);
+        uint32 const limitMs = minutes * MINUTE * IN_MILLISECONDS;
         if (!limitMs || !owner || run.clearTargetMs < limitMs)
             return "";
 
         std::string const target = status.next.empty() ? "its current objective" : status.next;
+        // The doors behind a boss of a raid stay shut as long as he lives: skipping him leads nowhere.
+        if (run.spec.raid)
+            return Acore::StringFormat("the clear spent {} minutes on {}", minutes, target);
+
         if (run.clearTargetSkipped)
         {
             if (run.clearTargetMs < limitMs + CLEAR_TARGET_SKIP_GRACE_MS)
                 return "";
 
-            return Acore::StringFormat("the clear spent {} minutes on {} and skipping it did not move it on",
-                cfg.clearTargetMinutes, target);
+            return Acore::StringFormat("the clear spent {} minutes on {} and skipping it did not move it on", minutes,
+                target);
         }
 
-        if (run.skips >= cfg.clearMaxSkips)
-            return Acore::StringFormat("the clear spent {} minutes on {} with no skips left", cfg.clearTargetMinutes,
-                target);
+        if (run.skips >= GetMaxSkips(run, cfg))
+            return Acore::StringFormat("the clear spent {} minutes on {} with no skips left", minutes, target);
 
         engine.skip(tank, owner);
         ++run.skips;
         run.clearTargetSkipped = true;
         LOG_INFO("playerbots.mplus", "Bot run #{}: skipped {} after {} minutes without reaching a new target.",
-            run.id, target, cfg.clearTargetMinutes);
+            run.id, target, minutes);
         return "";
     }
 
@@ -1458,7 +1475,7 @@ namespace
                     run.pausedMs = 0;
                     if (status.pausedAtDoor)
                     {
-                        if (run.skips >= cfg.clearMaxSkips)
+                        if (run.skips >= GetMaxSkips(run, cfg))
                             return "the clear waited at a door that never opened";
 
                         engine->skip(tank, owner);
@@ -1479,7 +1496,7 @@ namespace
                 if (owner && run.stalledMs >= cfg.clearStallGraceSeconds * IN_MILLISECONDS)
                 {
                     run.stalledMs = 0;
-                    if (run.skips >= cfg.clearMaxSkips)
+                    if (run.skips >= GetMaxSkips(run, cfg))
                         return "the clear stalled: " + status.stallReason;
 
                     engine->skip(tank, owner);
@@ -1535,13 +1552,13 @@ namespace
             if (!run.cleared)
             {
                 run.cleared = true;
-                Notify(run.requester, Acore::StringFormat("Bot run #{}: {} {} cleared in {}s.", run.id,
-                    run.spec.name, DescribeMode(run.spec), run.timerMs / IN_MILLISECONDS));
+                Notify(run.requester, Acore::StringFormat("Bot run #{}: {} {} {} in {}s.", run.id, run.spec.name,
+                    DescribeMode(run.spec), IsPartial(run) ? "over" : "cleared", run.timerMs / IN_MILLISECONDS));
             }
 
             run.clearedMs += elapsedMs;
             if (run.clearedMs >= CLEARED_GRACE_MS)
-                return "the dungeon is cleared";
+                return IsPartial(run) ? "the clear is over, but bosses were skipped" : "the dungeon is cleared";
         }
 
         // A keystone run ends with its Mythic+ run. When the clear is done but the keystone still waits for a boss its
@@ -1557,6 +1574,14 @@ namespace
         // A keystone run led by "dc mythic" keeps its own death rules.
         bool const revive = cfg.reviveDeadBots && (!run.spec.keystoneLevel || run.clear);
         if (!revive || run.calmMs < REVIVE_CALM_MS)
+            return "";
+
+        // A dead raid: its clear knows the place behind the last dead boss, and has to gather the group again.
+        DCBotRunEngine::Hooks const* engine = run.spec.raid && run.clear ? DCBotRunEngine::Get() : nullptr;
+        if (engine && engine->regroup && std::none_of(bots.begin(), bots.end(), [&run](Player* bot)
+            {
+                return bot->IsAlive() && InRunInstance(run, bot);
+            }) && engine->regroup(bots.front()))
             return "";
 
         WorldLocation regroup;

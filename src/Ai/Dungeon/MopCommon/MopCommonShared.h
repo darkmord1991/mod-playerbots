@@ -14,6 +14,7 @@
 #include "ObjectGuid.h"
 #include "Position.h"
 
+class Aura;
 class Creature;
 class Player;
 class Unit;
@@ -25,12 +26,44 @@ namespace MopDungeonBots
 {
 uint8 GetRole(Player* bot);
 
+// In heroic and in a raid of 25 a spell can have an id of its own. The rules name the normal one, and these functions
+// find both: always use them instead of HasAura and the like.
+Aura* GetSpellAura(Unit* unit, uint32 spellId);
+bool HasSpellAura(Unit* unit, uint32 spellId);
+uint32 GetSpellStacks(Unit* unit, uint32 spellId);
+bool IsCasting(Unit* unit, uint32 spellId);
+
 // The living creatures of an entry, and the nearest one that is in the fight and casts castSpell or carries aura (in
 // minStacks or more), if one is set.
 std::list<Creature*> GetLiving(Player* bot, uint32 entry, float range);
+// The same for several entries with one search: a look at all rows of a raid must not search once for each of them.
+std::list<Creature*> GetLiving(Player* bot, std::vector<uint32> const& entries, float range);
 Creature* FindEngagedBoss(Player* bot, uint32 entry, uint32 castSpell = 0, uint32 aura = 0, uint8 minStacks = 1);
 // Moves the spot to the ground that the bot can reach in a straight line; false if nothing is there.
 bool FindGround(Player* bot, Position& spot);
+
+// FindGround for somebody who tries many places in a row. Each look costs a ray over the path mesh, so only the first
+// MAX_LOOKS are taken; the others count as places without ground.
+class GroundLooks
+{
+public:
+    explicit GroundLooks(Player* bot) : _bot(bot) {}
+
+    bool Find(Position& spot)
+    {
+        if (!_left)
+            return false;
+
+        --_left;
+        return FindGround(_bot, spot);
+    }
+
+private:
+    static constexpr uint8 MAX_LOOKS = 24;
+
+    Player* _bot;
+    uint8 _left = MAX_LOOKS;
+};
 
 // The hazard that the bot stands deepest in.
 ObjectGuid FindHazardGuid(Player* bot);
@@ -62,6 +95,9 @@ Position GetConeExit(Player* bot, Creature* caster, ConeRule const& rule, int32 
 ObjectGuid FindSafeZoneAnchorGuid(Player* bot);
 SafeZoneRule const* FindSafeZoneRule(Player* bot, Creature* anchor);
 
+// A place that is clear of everybody the bot has to give way to in a loose group, and within reach of the target.
+bool FindLooseSpot(Player* bot, Unit* target, Position& spot);
+
 // The group member that the bot has to get away from, because one of the two carries a spread aura.
 ObjectGuid FindSpreadPartnerGuid(Player* bot);
 float GetSpreadDistance(Player* bot, Player* partner);
@@ -70,16 +106,29 @@ float GetSpreadDistance(Player* bot, Player* partner);
 ObjectGuid FindLoosePartnerGuid(Player* bot);
 float GetLooseDistance(Player* bot);
 
+// The skull mark comes first, then the rows.
 ObjectGuid FindPriorityAddGuid(Player* bot);
+
+// The add that the bot has to hold now, and the spell for it.
+ObjectGuid FindControlAddGuid(Player* bot);
+uint32 GetControlSpell(Player* bot, Creature* add);
 
 // The current target, if nobody of the bot's role may hit it now.
 ObjectGuid FindHoldFireGuid(Player* bot);
 // Such a unit near the bot: area spells would hit it.
 bool IsHoldFireUnitNear(Player* bot);
+// Is this attacker none of the bot's business: a row says so, or another tank has it?
+bool IsIgnored(Player* bot, Unit* attacker, std::vector<Unit*> const& attackers);
 
 // The boss that the bot tanks away from its spot; for a spot of several roles also while the bot stands on it.
 ObjectGuid FindTankSpotBossGuid(Player* bot);
 TankSpotRule const* FindTankSpotRule(Player* bot, Creature* boss);
+
+// The boss that the bot, a second tank, has to take over now.
+ObjectGuid FindTankSwapBossGuid(Player* bot);
+
+// The boss that another tank has while the bot, a tank as well, still carries more of the aura: not to be taunted back.
+ObjectGuid FindTankSwapHeldBossGuid(Player* bot);
 
 // The object or creature that the bot has to use now.
 ObjectGuid FindUseGuid(Player* bot);

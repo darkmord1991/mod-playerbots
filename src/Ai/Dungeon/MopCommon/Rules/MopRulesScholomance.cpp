@@ -106,7 +106,7 @@ SpecialSpot FindScholomanceSpot(Player* bot, SpecialSpot const& /*last*/)
         return {};
 
     Creature* wall = bot->FindNearestCreature(NPC_ICE_WALL, 100.0f);
-    if (!wall || !wall->HasAura(SPELL_ICE_WALL_VISUAL) || bot->GetPositionY() > wall->GetPositionY() + WALL_NEAR)
+    if (!wall || !HasSpellAura(wall, SPELL_ICE_WALL_VISUAL) || bot->GetPositionY() > wall->GetPositionY() + WALL_NEAR)
         return {};
 
     return {true, Position(std::clamp(bot->GetPositionX(), 180.0f, 223.0f), wall->GetPositionY() + WALL_LEAD, 119.3f)};

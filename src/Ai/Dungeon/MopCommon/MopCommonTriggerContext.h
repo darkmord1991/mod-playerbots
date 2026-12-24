@@ -25,6 +25,8 @@ public:
         creators["mop tank spot"] = &MopDungeonCommonTriggerContext::tank_spot;
         creators["mop use object"] = &MopDungeonCommonTriggerContext::use_object;
         creators["mop priority add"] = &MopDungeonCommonTriggerContext::priority_add;
+        creators["mop tank swap"] = &MopDungeonCommonTriggerContext::tank_swap;
+        creators["mop control add"] = &MopDungeonCommonTriggerContext::control_add;
         creators["mop hold fire"] = &MopDungeonCommonTriggerContext::hold_fire;
     }
 
@@ -42,6 +44,14 @@ private:
     static Trigger* tank_spot(PlayerbotAI* ai) { return new MopTankSpotTrigger(ai); }
     static Trigger* use_object(PlayerbotAI* ai) { return new MopGuidTrigger(ai, "mop use object", "mop use object"); }
     static Trigger* priority_add(PlayerbotAI* ai) { return new MopPriorityAddTrigger(ai); }
+    static Trigger* tank_swap(PlayerbotAI* ai)
+    {
+        return new MopGuidTrigger(ai, "mop tank swap", "mop tank swap boss");
+    }
+    static Trigger* control_add(PlayerbotAI* ai)
+    {
+        return new MopGuidTrigger(ai, "mop control add", "mop control add");
+    }
     static Trigger* hold_fire(PlayerbotAI* ai) { return new MopGuidTrigger(ai, "mop hold fire", "mop hold fire"); }
 };
 

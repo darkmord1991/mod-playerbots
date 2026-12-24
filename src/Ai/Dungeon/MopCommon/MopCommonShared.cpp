@@ -6,6 +6,7 @@
 
 #include "MopCommonShared.h"
 
+#include <algorithm>
 #include <cmath>
 #include <list>
 
@@ -17,6 +18,7 @@
 #include "Player.h"
 #include "Playerbots.h"
 #include "SpellAuras.h"
+#include "SpellMgr.h"
 
 namespace MopDungeonBots
 {
@@ -35,11 +37,18 @@ constexpr float CONE_AHEAD = 1.2f;
 constexpr float RUN_OUT_WAIT = 6.0f;
 constexpr float CONE_MIN_DISTANCE = 4.0f;
 constexpr float HOLD_FIRE_SCAN = 15.0f;
+constexpr uint8 SKULL_ICON = 7;
+// A loose group: how far from the edge of the target a place may lie, and how many of them are looked at closely.
+constexpr float LOOSE_REACH = 28.0f;
+constexpr uint8 LOOSE_LOOKS = 12;
 
 constexpr DungeonRules const* ALL_RULES[] = {
     &RULES_SHADO_PAN_MONASTERY,    &RULES_TEMPLE_OF_JADE_SERPENT, &RULES_STORMSTOUT_BREWERY,
     &RULES_GATE_OF_THE_SETTING_SUN, &RULES_MOGUSHAN_PALACE,        &RULES_SCARLET_HALLS,
     &RULES_SCARLET_MONASTERY,      &RULES_SCHOLOMANCE,            &RULES_SIEGE_OF_NIUZAO_TEMPLE,
+    &RULES_TERRACE_OF_ENDLESS_SPRING, &RULES_MOGUSHAN_VAULTS,     &RULES_HEART_OF_FEAR,
+    &RULES_THRONE_OF_THUNDER,
+    &RULES_SIEGE_OF_ORGRIMMAR,
 };
 
 float ToRadians(float degrees) { return degrees * float(M_PI) / 180.0f; }
@@ -53,15 +62,13 @@ float SignedAngle(float a, float b)
 
 bool HasRole(Player* bot, uint8 roles) { return (roles & GetRole(bot)) != 0; }
 
-bool IsCasting(Unit* unit, uint32 spellId) { return spellId && unit->FindCurrentSpellBySpellId(spellId); }
-
 // The condition of a rule on its boss: it casts the spell or carries the aura; neither set = always.
 bool IsConditionMet(Unit* unit, uint32 castSpell, uint32 aura)
 {
     if (!castSpell && !aura)
         return true;
 
-    return IsCasting(unit, castSpell) || (aura && unit->HasAura(aura));
+    return IsCasting(unit, castSpell) || (aura && HasSpellAura(unit, aura));
 }
 
 // The nearest object of the rule; for a creature the nearest that can be clicked and carries its aura.
@@ -75,7 +82,7 @@ WorldObject* FindUseObject(Player* bot, UseRule const& rule)
     Creature* nearest = nullptr;
     for (Creature* creature : found)
         if (creature->IsAlive() && creature->HasNpcFlag(UNIT_NPC_FLAG_SPELLCLICK) &&
-            (!rule.objectAura || creature->HasAura(rule.objectAura)) &&
+            (!rule.objectAura || HasSpellAura(creature, rule.objectAura)) &&
             (!nearest || bot->GetExactDist(creature) < bot->GetExactDist(nearest)))
             nearest = creature;
 
@@ -83,23 +90,23 @@ WorldObject* FindUseObject(Player* bot, UseRule const& rule)
 }
 
 // The boss part of a rule: no boss set = any fight.
-bool IsFightOn(Player* bot, uint32 bossEntry, uint32 castSpell, uint32 aura, uint8 minStacks = 1)
+bool IsFightOn(Player* bot, uint32 bossEntry, uint32 castSpell, uint32 aura)
 {
     if (!bossEntry)
         return bot->IsInCombat();
 
-    return FindEngagedBoss(bot, bossEntry, castSpell, aura, minStacks) != nullptr;
+    return FindEngagedBoss(bot, bossEntry, castSpell, aura) != nullptr;
 }
 
 // The rule counts for this bot: its role and the aura that it has to carry.
 bool IsHazardRuleFor(Player* bot, HazardRule const& rule)
 {
-    return HasRole(bot, rule.roles) && (!rule.botAura || bot->GetAuraCount(rule.botAura) >= rule.botAuraStacks);
+    return HasRole(bot, rule.roles) && (!rule.botAura || GetSpellStacks(bot, rule.botAura) >= rule.botAuraStacks);
 }
 
 bool IsHazardActive(Player* bot, Creature* hazard, HazardRule const& rule)
 {
-    return (!rule.needAura || hazard->HasAura(rule.needAura)) &&
+    return (!rule.needAura || HasSpellAura(hazard, rule.needAura)) &&
            (!rule.onlyWhenItsVictim || hazard->GetVictim() == bot);
 }
 
@@ -111,7 +118,7 @@ bool IsRunOutActive(Creature* caster, RunOutRule const& rule)
     if (!rule.warnAura)
         return false;
 
-    Aura const* aura = caster->GetAura(rule.warnAura);
+    Aura const* aura = GetSpellAura(caster, rule.warnAura);
     return aura && (!rule.warnMs || aura->GetDuration() <= rule.warnMs);
 }
 
@@ -120,10 +127,120 @@ bool IsTankSpotFor(Player* bot, TankSpotRule const& rule)
     return HasRole(bot, rule.roles ? rule.roles : uint8(ROLE_TANK));
 }
 
+// Somebody holds the unit with the spell of a ControlRule.
+bool IsControlled(Player* bot, Unit* unit)
+{
+    if (DungeonRules const* rules = GetDungeonRules(bot->GetMapId()))
+        for (ControlRule const& rule : rules->controls)
+            if (rule.addEntry == unit->GetEntry() && HasSpellAura(unit, rule.spell))
+                return true;
+
+    return false;
+}
+
+bool IsSpared(Player* bot, Creature* caster, ConeRule const& rule)
+{
+    // A cone that is always on harms nobody while its boss attacks nobody.
+    Unit* victim = caster->GetVictim();
+    return rule.spareVictim && (victim == bot || (!victim && !rule.castSpell && !rule.aura));
+}
+
+// The direction of the middle of the cone.
+float GetConeFacing(Creature* caster, ConeRule const& rule)
+{
+    return Position::NormalizeOrientation(caster->GetOrientation() + ToRadians(rule.facingDeg));
+}
+
+// Of these creatures the nearest of the entry that is in the fight and meets the condition of the rule.
+Creature* PickEngagedBoss(Player* bot, std::list<Creature*> const& creatures, uint32 entry, uint32 castSpell,
+                          uint32 aura, uint8 minStacks)
+{
+    // The boss of a rule can be a trash mob of which several are near.
+    Creature* nearest = nullptr;
+    for (Creature* boss : creatures)
+        if (boss->GetEntry() == entry && boss->IsInCombat() && IsConditionMet(boss, castSpell, aura) &&
+            (minStacks <= 1 || GetSpellStacks(boss, aura) >= minStacks) &&
+            (!nearest || bot->GetExactDist(boss) < bot->GetExactDist(nearest)))
+            nearest = boss;
+
+    return nearest;
+}
+
+bool HasEntry(TankSplitRule const& rule, Unit* unit)
+{
+    return std::find(rule.entries.begin(), rule.entries.end(), unit->GetEntry()) != rule.entries.end();
+}
+
+uint32 CountHeld(Player* tank, TankSplitRule const& rule, std::vector<Unit*> const& attackers)
+{
+    auto const isHeld = [&](Unit* unit) { return HasEntry(rule, unit) && unit->GetVictim() == tank; };
+    return uint32(std::count_if(attackers.begin(), attackers.end(), isHeld));
+}
+
+// Of the bosses that the tanks share out: does this tank have to take the unit, or keep it?
+bool IsShareOf(Player* bot, Unit* unit, TankSplitRule const& rule, std::vector<Unit*> const& attackers)
+{
+    Player* holder = unit->GetVictim() ? unit->GetVictim()->ToPlayer() : nullptr;
+    if (holder == bot)
+        return true;
+
+    // The tank bot with the fewest, the first by guid among equals.
+    uint32 const own = CountHeld(bot, rule, attackers);
+    if (holder && PlayerbotAI::IsTank(holder))
+    {
+        uint32 const held = CountHeld(holder, rule, attackers);
+        if (held < 2 || (!rule.apart && holder->IsWithinMeleeRange(unit)))
+            return false;
+
+        // Not back what a tank swap has just taken off this bot, and nothing that only turns the numbers around
+        if (rule.apart && (own + 1 >= held || unit->GetGUID() == FindTankSwapHeldBossGuid(bot)))
+            return false;
+    }
+
+    for (Player* member : GetOtherMembers(bot))
+    {
+        if (member == holder || !PlayerbotAI::IsTank(member) || !GET_PLAYERBOT_AI(member))
+            continue;
+
+        uint32 const others = CountHeld(member, rule, attackers);
+        if (others < own || (others == own && member->GetGUID() < bot->GetGUID()))
+            return false;
+    }
+
+    return true;
+}
+
+// The creature with the skull mark, if the bot can attack it: the leader wants it dead first.
+Creature* FindMarkedAdd(Player* bot)
+{
+    Group* group = bot->GetGroup();
+    if (!group || !(GetRole(bot) & ROLE_DPS))
+        return nullptr;
+
+    Creature* marked = ObjectAccessor::GetCreature(*bot, group->GetTargetIcon(SKULL_ICON));
+    return marked && marked->IsAlive() && marked->IsInCombat() && bot->GetExactDist(marked) < ADD_SCAN &&
+                   bot->IsValidAttackTarget(marked) && bot->IsWithinLOSInMap(marked)
+               ? marked
+               : nullptr;
+}
+
+bool IsBetterAdd(Player* bot, Creature* add, Creature* best, PriorityAddRule const& rule)
+{
+    if (!rule.sameTarget)
+        return bot->GetExactDist(add) < bot->GetExactDist(best);
+
+    return add->GetHealth() != best->GetHealth() ? add->GetHealth() < best->GetHealth()
+                                                 : add->GetGUID() < best->GetGUID();
+}
+
 // The adds that the rule lets the bot attack.
 bool IsPriorityAdd(Player* bot, Creature* add, PriorityAddRule const& rule)
 {
-    if (!bot->IsValidAttackTarget(add) || (rule.onlyInCombat && !add->IsInCombat()))
+    if (!bot->IsValidAttackTarget(add) || (rule.onlyInCombat && !add->IsInCombat()) || IsControlled(bot, add))
+        return false;
+
+    // A creature that cannot reach its victim takes no damage and heals itself.
+    if (add->IsEvadingAttacks())
         return false;
 
     // AttackAction takes no target out of sight, and the normal choice of a target waits while there is an add.
@@ -131,10 +248,47 @@ bool IsPriorityAdd(Player* bot, Creature* add, PriorityAddRule const& rule)
 }
 }  // namespace
 
+Aura* GetSpellAura(Unit* unit, uint32 spellId)
+{
+    uint32 const version = sSpellMgr->GetSpellIdForDifficulty(spellId, unit);
+    if (Aura* aura = unit->GetAura(version))
+        return aura;
+
+    return version != spellId ? unit->GetAura(spellId) : nullptr;
+}
+
+bool HasSpellAura(Unit* unit, uint32 spellId) { return GetSpellAura(unit, spellId) != nullptr; }
+
+uint32 GetSpellStacks(Unit* unit, uint32 spellId)
+{
+    uint32 const version = sSpellMgr->GetSpellIdForDifficulty(spellId, unit);
+    uint32 const stacks = unit->GetAuraCount(version);
+    return stacks || version == spellId ? stacks : unit->GetAuraCount(spellId);
+}
+
+bool IsCasting(Unit* unit, uint32 spellId)
+{
+    if (!spellId)
+        return false;
+
+    uint32 const version = sSpellMgr->GetSpellIdForDifficulty(spellId, unit);
+    return unit->FindCurrentSpellBySpellId(version) ||
+           (version != spellId && unit->FindCurrentSpellBySpellId(spellId));
+}
+
 DungeonRules const* GetDungeonRules(uint32 mapId)
 {
     for (DungeonRules const* rules : ALL_RULES)
         if (rules->mapId == mapId)
+            return rules;
+
+    return nullptr;
+}
+
+DungeonRules const* GetDungeonRules(std::string const& strategy)
+{
+    for (DungeonRules const* rules : ALL_RULES)
+        if (strategy == rules->strategy)
             return rules;
 
     return nullptr;
@@ -157,20 +311,23 @@ std::list<Creature*> GetLiving(Player* bot, uint32 entry, float range)
     return found;
 }
 
+std::list<Creature*> GetLiving(Player* bot, std::vector<uint32> const& entries, float range)
+{
+    std::list<Creature*> found;
+    if (entries.empty())
+        return found;
+
+    bot->GetCreatureListWithEntryInGrid(found, entries, range);
+    found.remove_if([](Creature* creature) { return !creature || !creature->IsAlive(); });
+    return found;
+}
+
 Creature* FindEngagedBoss(Player* bot, uint32 entry, uint32 castSpell, uint32 aura, uint8 minStacks)
 {
     if (!bot->IsInCombat())
         return nullptr;
 
-    // The boss of a rule can be a trash mob of which several are near.
-    Creature* nearest = nullptr;
-    for (Creature* boss : GetLiving(bot, entry, BOSS_SCAN))
-        if (boss->IsInCombat() && IsConditionMet(boss, castSpell, aura) &&
-            (minStacks <= 1 || boss->GetAuraCount(aura) >= minStacks) &&
-            (!nearest || bot->GetExactDist(boss) < bot->GetExactDist(nearest)))
-            nearest = boss;
-
-    return nearest;
+    return PickEngagedBoss(bot, GetLiving(bot, entry, BOSS_SCAN), entry, castSpell, aura, minStacks);
 }
 
 bool FindGround(Player* bot, Position& spot)
@@ -219,7 +376,7 @@ bool IsInCone(Position const& spot, Creature* caster, ConeRule const& rule, int3
     if (caster->GetExactDist2d(&spot) > rule.range)
         return false;
 
-    float const side = SignedAngle(caster->GetOrientation(), caster->GetAngle(&spot));
+    float const side = SignedAngle(GetConeFacing(caster, rule), caster->GetAngle(&spot));
     float const lead = turn && (side > 0.0f) == (turn > 0) ? CONE_TURN_LEAD : CONE_ENTER_MARGIN;
     return std::abs(side) < ToRadians(rule.halfArcDeg) + lead;
 }
@@ -233,7 +390,7 @@ std::vector<Player*> GetOtherMembers(Player* bot)
 
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         if (Player* member = ref->GetSource())
-            if (member != bot && member->IsAlive() && member->IsInWorld() && member->GetMap() == bot->GetMap())
+            if (member != bot && member->IsAlive() && member->IsInWorld() && member->FindMap() == bot->GetMap())
                 members.push_back(member);
 
     return members;
@@ -245,26 +402,32 @@ ObjectGuid FindHazardGuid(Player* bot)
     if (!rules)
         return ObjectGuid::Empty;
 
+    std::vector<HazardRule const*> rows;
+    std::vector<uint32> entries;
+    float range = 0.0f;
+    for (HazardRule const& rule : rules->hazards)
+        if (IsHazardRuleFor(bot, rule))
+        {
+            rows.push_back(&rule);
+            entries.push_back(rule.entry);
+            range = std::max(range, rule.perScale > 0.0f ? BOSS_SCAN : rule.keepRadius);
+        }
+
     Creature* deepest = nullptr;
     float deepestDepth = 0.0f;
-    for (HazardRule const& rule : rules->hazards)
-    {
-        if (!IsHazardRuleFor(bot, rule))
-            continue;
-
-        for (Creature* hazard : GetLiving(bot, rule.entry, rule.perScale > 0.0f ? BOSS_SCAN : rule.keepRadius))
+    for (Creature* hazard : GetLiving(bot, entries, range))
+        for (HazardRule const* rule : rows)
         {
-            if (!IsHazardActive(bot, hazard, rule))
+            if (rule->entry != hazard->GetEntry() || !IsHazardActive(bot, hazard, *rule))
                 continue;
 
-            float const depth = GetHazardRadius(hazard, rule) - bot->GetExactDist(hazard);
+            float const depth = GetHazardRadius(hazard, *rule) - bot->GetExactDist(hazard);
             if (depth > deepestDepth)
             {
                 deepestDepth = depth;
                 deepest = hazard;
             }
         }
-    }
 
     return deepest ? deepest->GetGUID() : ObjectGuid::Empty;
 }
@@ -291,7 +454,7 @@ std::vector<Position> CollectOtherHazards(Player* bot, Creature* except, HazardR
 {
     std::vector<Position> centres;
     for (Creature* hazard : GetLiving(bot, except->GetEntry(), GetHazardRadius(except, rule) * 3.0f))
-        if (hazard != except && (!rule.needAura || hazard->HasAura(rule.needAura)))
+        if (hazard != except && (!rule.needAura || HasSpellAura(hazard, rule.needAura)))
             centres.push_back(hazard->GetPosition());
 
     return centres;
@@ -350,10 +513,22 @@ ObjectGuid FindConeGuid(Player* bot)
     if (!rules || !bot->IsInCombat())
         return ObjectGuid::Empty;
 
+    uint8 const role = GetRole(bot);
+    std::vector<uint32> entries;
+    float range = 0.0f;
     for (ConeRule const& rule : rules->cones)
-        if (HasRole(bot, rule.roles))
-            for (Creature* caster : GetLiving(bot, rule.bossEntry, rule.range))
-                if (IsConditionMet(caster, rule.castSpell, rule.aura) &&
+        if (rule.roles & role)
+        {
+            entries.push_back(rule.bossEntry);
+            range = std::max(range, rule.range);
+        }
+
+    std::list<Creature*> const casters = GetLiving(bot, entries, range);
+    for (ConeRule const& rule : rules->cones)
+        if (rule.roles & role)
+            for (Creature* caster : casters)
+                if (caster->GetEntry() == rule.bossEntry && !IsSpared(bot, caster, rule) &&
+                    IsConditionMet(caster, rule.castSpell, rule.aura) &&
                     IsInCone(*bot, caster, rule, GetConeTurn(bot, rule)))
                     return caster->GetGUID();
 
@@ -364,7 +539,7 @@ ConeRule const* FindConeRule(Player* bot, Creature* caster)
 {
     if (DungeonRules const* rules = GetDungeonRules(bot->GetMapId()))
         for (ConeRule const& rule : rules->cones)
-            if (rule.bossEntry == caster->GetEntry() && HasRole(bot, rule.roles) &&
+            if (rule.bossEntry == caster->GetEntry() && HasRole(bot, rule.roles) && !IsSpared(bot, caster, rule) &&
                 IsConditionMet(caster, rule.castSpell, rule.aura) &&
                 IsInCone(*bot, caster, rule, GetConeTurn(bot, rule)))
                 return &rule;
@@ -374,7 +549,7 @@ ConeRule const* FindConeRule(Player* bot, Creature* caster)
 
 Position GetConeExit(Player* bot, Creature* caster, ConeRule const& rule, int32 turn, bool otherSide)
 {
-    float const facing = caster->GetOrientation();
+    float const facing = GetConeFacing(caster, rule);
     float const side = SignedAngle(facing, caster->GetAngle(bot));
     // The nearer edge; for a turning cone the edge that it leaves behind, unless the bot still stands in front of it.
     bool left = side > 0.0f;
@@ -423,8 +598,9 @@ float GetSpreadDistance(Player* bot, Player* partner)
         for (SpreadRule const& rule : rules->spreads)
         {
             // A tank that carries it stays where it is, or the boss would lose it.
-            bool const hasToLeave = rule.carrierMoves && bot->HasAura(rule.aura) && GetRole(bot) != ROLE_TANK;
-            bool const isLeft = partner->HasAura(rule.aura) && (!rule.carrierMoves || GetRole(partner) == ROLE_TANK);
+            bool const hasToLeave = rule.carrierMoves && HasSpellAura(bot, rule.aura) && GetRole(bot) != ROLE_TANK;
+            bool const isLeft =
+                HasSpellAura(partner, rule.aura) && (!rule.carrierMoves || GetRole(partner) == ROLE_TANK);
             if (hasToLeave || isLeft)
                 distance = std::max(distance, rule.minDistance);
         }
@@ -471,16 +647,84 @@ ObjectGuid FindLoosePartnerGuid(Player* bot)
     return ObjectGuid::Empty;
 }
 
+bool FindLooseSpot(Player* bot, Unit* target, Position& spot)
+{
+    float const distance = GetLooseDistance(bot);
+    if (distance <= 0.0f)
+        return false;
+
+    std::vector<Position> others;
+    for (Player* member : GetOtherMembers(bot))
+        if (member->GetGUID() < bot->GetGUID() && GetLooseDistance(member) > 0.0f)
+            others.push_back(member->GetPosition());
+
+    auto const isClear = [&others, distance](Position const& place)
+    {
+        return std::none_of(others.begin(), others.end(), [&place, distance](Position const& other)
+        {
+            return other.GetExactDist2d(&place) < distance;
+        });
+    };
+
+    uint8 looks = 0;
+    for (float const step : {0.5f, 1.0f, 1.5f, 2.0f, 3.0f})
+        for (uint8 i = 0; i < 12; ++i)
+        {
+            float const angle = bot->GetOrientation() + float(M_PI) * i / 6.0f;
+            Position place(bot->GetPositionX() + std::cos(angle) * distance * step,
+                           bot->GetPositionY() + std::sin(angle) * distance * step, bot->GetPositionZ());
+            if (!isClear(place) ||
+                (target && target->GetExactDist2d(&place) > LOOSE_REACH + target->GetCombatReach()))
+                continue;
+
+            if (++looks > LOOSE_LOOKS)
+                return false;
+
+            // A wall can cut it short.
+            if (FindGround(bot, place) && isClear(place))
+            {
+                spot = place;
+                return true;
+            }
+        }
+
+    return false;
+}
+
 ObjectGuid FindPriorityAddGuid(Player* bot)
 {
     DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
-    if (!rules)
+    if (!rules || rules->priorityAdds.empty())
         return ObjectGuid::Empty;
 
+    if (Creature* marked = FindMarkedAdd(bot))
+        return marked->GetGUID();
+
+    if (!bot->IsInCombat())
+        return ObjectGuid::Empty;
+
+    uint8 const role = GetRole(bot);
+    std::vector<uint32> entries;
+    for (PriorityAddRule const& rule : rules->priorityAdds)
+        if (rule.roles & role)
+        {
+            entries.push_back(rule.bossEntry);
+            entries.insert(entries.end(), rule.addEntries.begin(), rule.addEntries.end());
+        }
+    std::erase(entries, 0u);
+
+    std::list<Creature*> const creatures = GetLiving(bot, entries, BOSS_SCAN);
     for (PriorityAddRule const& rule : rules->priorityAdds)
     {
-        if (!HasRole(bot, rule.roles) || !IsFightOn(bot, rule.bossEntry, 0, rule.bossAura, rule.minStacks))
+        if (!(rule.roles & role) ||
+            (rule.bossEntry &&
+             !PickEngagedBoss(bot, creatures, rule.bossEntry, 0, rule.bossAura, rule.minStacks)))
             continue;
+
+        if (rule.offTankOnly)
+            if (Creature* boss = PickEngagedBoss(bot, creatures, rule.bossEntry, 0, 0, 1))
+                if (boss->GetVictim() == bot)
+                    continue;
 
         for (uint32 entry : rule.addEntries)
         {
@@ -488,8 +732,9 @@ ObjectGuid FindPriorityAddGuid(Player* bot)
                 continue;
 
             Creature* best = nullptr;
-            for (Creature* add : GetLiving(bot, entry, ADD_SCAN))
-                if ((!best || bot->GetExactDist(add) < bot->GetExactDist(best)) && IsPriorityAdd(bot, add, rule))
+            for (Creature* add : creatures)
+                if (add->GetEntry() == entry && bot->IsWithinDist(add, ADD_SCAN, false) &&
+                    (!best || IsBetterAdd(bot, add, best, rule)) && IsPriorityAdd(bot, add, rule))
                     best = add;
 
             if (best)
@@ -500,10 +745,75 @@ ObjectGuid FindPriorityAddGuid(Player* bot)
     return ObjectGuid::Empty;
 }
 
+uint32 GetControlSpell(Player* bot, Creature* add)
+{
+    if (DungeonRules const* rules = GetDungeonRules(bot->GetMapId()))
+        for (ControlRule const& rule : rules->controls)
+            if (rule.addEntry == add->GetEntry())
+                return rule.spell;
+
+    return 0;
+}
+
+ObjectGuid FindControlAddGuid(Player* bot)
+{
+    DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
+    if (!rules || rules->controls.empty() || !bot->IsInCombat())
+        return ObjectGuid::Empty;
+
+    std::vector<Player*> const members = GetOtherMembers(bot);
+    for (ControlRule const& rule : rules->controls)
+    {
+        if (!HasRole(bot, rule.roles) || IsCasting(bot, rule.spell) || !FindEngagedBoss(bot, rule.bossEntry) ||
+            (rule.whileEntry && GetLiving(bot, rule.whileEntry, ADD_SCAN).empty()))
+            continue;
+
+        // A spell under way counts like a held add
+        uint32 held = 0;
+        for (Player* member : members)
+            if (IsCasting(member, rule.spell))
+                ++held;
+
+        Creature* best = nullptr;
+        for (Creature* add : GetLiving(bot, rule.addEntry, ADD_SCAN))
+        {
+            if (HasSpellAura(add, rule.spell))
+            {
+                ++held;
+                continue;
+            }
+
+            bool const isAttacked = std::any_of(members.begin(), members.end(), [add](Player* member)
+            {
+                return member->GetTarget() == add->GetGUID();
+            });
+            if (!isAttacked && add->IsInCombat() && bot->GetExactDist(add) < rule.range &&
+                bot->IsValidAttackTarget(add) && bot->IsWithinLOSInMap(add) &&
+                (!best || bot->GetExactDist(add) < bot->GetExactDist(best)))
+                best = add;
+        }
+
+        if (!best || held >= rule.maxHeld)
+            continue;
+
+        // One bot at a time does it: the first by guid that can reach this add
+        bool const isMyTurn = std::none_of(members.begin(), members.end(), [&](Player* member)
+        {
+            return member->GetGUID() < bot->GetGUID() && HasRole(member, rule.roles) && GET_PLAYERBOT_AI(member) &&
+                !member->HasUnitState(UNIT_STATE_LOST_CONTROL) && member->GetExactDist(best) < rule.range &&
+                member->IsWithinLOSInMap(best);
+        });
+        if (isMyTurn)
+            return best->GetGUID();
+    }
+
+    return ObjectGuid::Empty;
+}
+
 ObjectGuid FindHoldFireGuid(Player* bot)
 {
     DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
-    if (!rules || rules->holdFires.empty())
+    if (!rules || (rules->holdFires.empty() && rules->controls.empty()))
         return ObjectGuid::Empty;
 
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
@@ -512,20 +822,54 @@ ObjectGuid FindHoldFireGuid(Player* bot)
         return ObjectGuid::Empty;
 
     for (HoldFireRule const& rule : rules->holdFires)
-        if (rule.entry == target->GetEntry() && HasRole(bot, rule.roles) && target->HasAura(rule.aura))
+        if (rule.entry == target->GetEntry() && HasRole(bot, rule.roles) && HasSpellAura(target, rule.aura))
             return target->GetGUID();
 
-    return ObjectGuid::Empty;
+    return IsControlled(bot, target) ? target->GetGUID() : ObjectGuid::Empty;
 }
 
 bool IsHoldFireUnitNear(Player* bot)
 {
-    if (DungeonRules const* rules = GetDungeonRules(bot->GetMapId()))
-        for (HoldFireRule const& rule : rules->holdFires)
-            if (HasRole(bot, rule.roles))
-                for (Creature* unit : GetLiving(bot, rule.entry, HOLD_FIRE_SCAN))
-                    if (unit->HasAura(rule.aura))
-                        return true;
+    DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
+    if (!rules)
+        return false;
+
+    for (HoldFireRule const& rule : rules->holdFires)
+        if (HasRole(bot, rule.roles))
+            for (Creature* unit : GetLiving(bot, rule.entry, HOLD_FIRE_SCAN))
+                if (HasSpellAura(unit, rule.aura))
+                    return true;
+
+    for (ControlRule const& rule : rules->controls)
+        for (Creature* unit : GetLiving(bot, rule.addEntry, HOLD_FIRE_SCAN))
+            if (HasSpellAura(unit, rule.spell))
+                return true;
+
+    for (IgnoreRule const& rule : rules->ignores)
+        if (rule.holdArea && HasRole(bot, rule.roles))
+            for (Creature* unit : GetLiving(bot, rule.entry, HOLD_FIRE_SCAN))
+                if (!rule.needAura || HasSpellAura(unit, rule.needAura))
+                    return true;
+
+    return false;
+}
+
+bool IsIgnored(Player* bot, Unit* attacker, std::vector<Unit*> const& attackers)
+{
+    DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
+    if (!rules)
+        return false;
+
+    for (IgnoreRule const& rule : rules->ignores)
+        if (rule.entry == attacker->GetEntry() && HasRole(bot, rule.roles) &&
+            (!rule.needAura || HasSpellAura(attacker, rule.needAura)) &&
+            std::abs(attacker->GetPositionZ() - bot->GetPositionZ()) >= rule.heightGap)
+            return true;
+
+    if (HasRole(bot, ROLE_TANK))
+        for (TankSplitRule const& rule : rules->tankSplits)
+            if (HasEntry(rule, attacker))
+                return !IsShareOf(bot, attacker, rule, attackers);
 
     return false;
 }
@@ -547,18 +891,88 @@ ObjectGuid FindTankSpotBossGuid(Player* bot)
     if (!rules || rules->tankSpots.empty())
         return ObjectGuid::Empty;
 
+    // Who holds two bosses stays with the first one, or he would walk to and fro between their places.
+    bool isAtPlace = false;
     for (TankSpotRule const& rule : rules->tankSpots)
     {
-        if (!IsTankSpotFor(bot, rule))
+        if (!IsTankSpotFor(bot, rule) || (isAtPlace && !rule.roles))
             continue;
 
         Creature* boss = FindEngagedBoss(bot, rule.bossEntry, rule.castSpell, rule.aura);
         if (!boss)
             continue;
 
-        if (rule.roles || (boss->GetVictim() == bot && bot->GetExactDist2d(rule.x, rule.y) > rule.radius))
+        if (rule.roles)
+            return boss->GetGUID();
+
+        if (boss->GetVictim() != bot)
+            continue;
+
+        if (bot->GetExactDist2d(rule.x, rule.y) > rule.radius)
+            return boss->GetGUID();
+
+        isAtPlace = true;
+    }
+
+    return ObjectGuid::Empty;
+}
+
+ObjectGuid FindTankSwapBossGuid(Player* bot)
+{
+    DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
+    if (!rules || (rules->tankSwaps.empty() && rules->tankSplits.empty()) || !HasRole(bot, ROLE_TANK) ||
+        !bot->IsAlive())
+        return ObjectGuid::Empty;
+
+    for (TankSwapRule const& rule : rules->tankSwaps)
+    {
+        uint32 const own = GetSpellStacks(bot, rule.aura);
+        if (own >= rule.stacks)
+            continue;
+
+        Creature* boss = FindEngagedBoss(bot, rule.bossEntry);
+        Player* holder = boss && boss->GetVictim() ? boss->GetVictim()->ToPlayer() : nullptr;
+        if (holder && holder != bot && PlayerbotAI::IsTank(holder) && GetSpellStacks(holder, rule.aura) >= rule.stacks)
             return boss->GetGUID();
     }
+
+    // One tank must not hold two of these together: one of them has to come over.
+    for (TankSplitRule const& rule : rules->tankSplits)
+    {
+        if (!rule.apart)
+            continue;
+
+        std::vector<Unit*> bosses;
+        for (uint32 const entry : rule.entries)
+            if (entry)
+                for (Creature* boss : GetLiving(bot, entry, BOSS_SCAN))
+                    if (boss->IsInCombat())
+                        bosses.push_back(boss);
+
+        for (Unit* boss : bosses)
+        {
+            Player* holder = boss->GetVictim() ? boss->GetVictim()->ToPlayer() : nullptr;
+            if (holder && holder != bot && PlayerbotAI::IsTank(holder) && CountHeld(holder, rule, bosses) > 1 &&
+                bot->IsValidAttackTarget(boss) && IsShareOf(bot, boss, rule, bosses))
+                return boss->GetGUID();
+        }
+    }
+
+    return ObjectGuid::Empty;
+}
+
+ObjectGuid FindTankSwapHeldBossGuid(Player* bot)
+{
+    DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
+    if (!rules || rules->tankSwaps.empty() || !HasRole(bot, ROLE_TANK))
+        return ObjectGuid::Empty;
+
+    for (TankSwapRule const& rule : rules->tankSwaps)
+        if (uint32 const own = GetSpellStacks(bot, rule.aura))
+            if (Creature* boss = FindEngagedBoss(bot, rule.bossEntry))
+                if (Player* holder = boss->GetVictim() ? boss->GetVictim()->ToPlayer() : nullptr)
+                    if (holder != bot && PlayerbotAI::IsTank(holder) && GetSpellStacks(holder, rule.aura) < own)
+                        return boss->GetGUID();
 
     return ObjectGuid::Empty;
 }
@@ -571,7 +985,7 @@ ObjectGuid FindUseGuid(Player* bot)
 
     for (UseRule const& rule : rules->uses)
     {
-        if (!HasRole(bot, rule.roles) || (rule.missingAura && bot->HasAura(rule.missingAura)) ||
+        if (!HasRole(bot, rule.roles) || (rule.missingAura && HasSpellAura(bot, rule.missingAura)) ||
             !IsFightOn(bot, rule.bossEntry, 0, rule.bossAura))
             continue;
 
@@ -584,7 +998,7 @@ ObjectGuid FindUseGuid(Player* bot)
         {
             uint8 nearer = 0;
             for (Player* member : GetOtherMembers(bot))
-                if (HasRole(member, rule.roles) && !(rule.missingAura && member->HasAura(rule.missingAura)) &&
+                if (HasRole(member, rule.roles) && !(rule.missingAura && HasSpellAura(member, rule.missingAura)) &&
                     member->GetExactDist(object) < bot->GetExactDist(object))
                     ++nearer;
 

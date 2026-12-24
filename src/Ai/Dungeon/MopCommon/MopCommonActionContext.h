@@ -25,6 +25,8 @@ public:
         creators["mop tank spot"] = &MopDungeonCommonActionContext::tank_spot;
         creators["mop use object"] = &MopDungeonCommonActionContext::use_object;
         creators["mop attack priority add"] = &MopDungeonCommonActionContext::attack_priority_add;
+        creators["mop tank swap"] = &MopDungeonCommonActionContext::tank_swap;
+        creators["mop control add"] = &MopDungeonCommonActionContext::control_add;
         creators["mop hold fire"] = &MopDungeonCommonActionContext::hold_fire;
     }
 
@@ -39,6 +41,8 @@ private:
     static Action* tank_spot(PlayerbotAI* botAI) { return new MopTankSpotAction(botAI); }
     static Action* use_object(PlayerbotAI* botAI) { return new MopUseObjectAction(botAI); }
     static Action* attack_priority_add(PlayerbotAI* botAI) { return new MopAttackPriorityAddAction(botAI); }
+    static Action* tank_swap(PlayerbotAI* botAI) { return new MopTankSwapAction(botAI); }
+    static Action* control_add(PlayerbotAI* botAI) { return new MopControlAddAction(botAI); }
     static Action* hold_fire(PlayerbotAI* botAI) { return new MopHoldFireAction(botAI); }
 };
 

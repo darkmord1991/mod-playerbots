@@ -117,7 +117,7 @@ SpecialSpot FindBubbleSpot(Player* bot)
     float const x = bot->GetPositionX();
     float const y = bot->GetPositionY();
     Creature* yanZhu = FindEngagedBoss(bot, NPC_YAN_ZHU);
-    if (yanZhu && yanZhu->HasAura(SPELL_CARBONATION) && bot->HasAura(SPELL_FIZZY_BUBBLES))
+    if (yanZhu && HasSpellAura(yanZhu, SPELL_CARBONATION) && HasSpellAura(bot, SPELL_FIZZY_BUBBLES))
         return {true, Position(x, y, yanZhu->GetPositionZ() + BUBBLE_HEIGHT), true};
 
     float const ground = bot->GetMapHeight(x, y, bot->GetPositionZ());
@@ -131,7 +131,7 @@ SpecialSpot FindBubbleSpot(Player* bot)
 // Brew Alementals cast it too.
 SpecialSpot FindBrewSpot(Player* bot, SpecialSpot const& last)
 {
-    uint32 const stacks = bot->GetAuraCount(SPELL_BLACKOUT_BREW);
+    uint32 const stacks = GetSpellStacks(bot, SPELL_BLACKOUT_BREW);
     if (stacks <= BREW_STACKS_STOP || (stacks < BREW_STACKS_START && !last.active))
         return {};
 

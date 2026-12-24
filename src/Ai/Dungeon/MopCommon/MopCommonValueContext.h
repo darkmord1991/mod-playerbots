@@ -82,6 +82,8 @@ public:
         creators["mop tank spot boss"] = &MopDungeonCommonValueContext::tank_spot_boss;
         creators["mop use object"] = &MopDungeonCommonValueContext::use_object;
         creators["mop priority add"] = &MopDungeonCommonValueContext::priority_add;
+        creators["mop tank swap boss"] = &MopDungeonCommonValueContext::tank_swap_boss;
+        creators["mop control add"] = &MopDungeonCommonValueContext::control_add;
         creators["mop hold fire"] = &MopDungeonCommonValueContext::hold_fire;
     }
 
@@ -123,6 +125,14 @@ private:
     static UntypedValue* priority_add(PlayerbotAI* botAI)
     {
         return new MopGuidValue(botAI, "mop priority add", &MopDungeonBots::FindPriorityAddGuid, 500);
+    }
+    static UntypedValue* tank_swap_boss(PlayerbotAI* botAI)
+    {
+        return new MopGuidValue(botAI, "mop tank swap boss", &MopDungeonBots::FindTankSwapBossGuid, 500);
+    }
+    static UntypedValue* control_add(PlayerbotAI* botAI)
+    {
+        return new MopGuidValue(botAI, "mop control add", &MopDungeonBots::FindControlAddGuid, 500);
     }
     static UntypedValue* hold_fire(PlayerbotAI* botAI)
     {

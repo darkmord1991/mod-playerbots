@@ -2728,6 +2728,13 @@ void PlayerbotAI::ApplyInstanceStrategies(uint32 mapId, bool tellMaster)
         {1004, "mop-sm"},      // Scarlet Monastery
         {1007, "mop-scholo"},  // Scholomance (Mists of Pandaria)
         {1011, "mop-snt"},     // Siege of Niuzao Temple
+
+        // DarkChaos: Mists of Pandaria raid ports
+        {996, "mop-tes"},      // Terrace of Endless Spring
+        {1008, "mop-msv"},     // Mogu'shan Vaults
+        {1009, "mop-hof"},     // Heart of Fear
+        {1098, "mop-tot"},     // Throne of Thunder
+        {1136, "mop-soo"},     // Siege of Orgrimmar
     };
 
     for (auto const& entry : instanceStrategies)

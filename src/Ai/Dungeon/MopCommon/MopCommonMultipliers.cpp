@@ -27,11 +27,29 @@ bool IsOtherMovement(Action* action)
 
     return dynamic_cast<MovementAction*>(action) || dynamic_cast<CastReachTargetSpellAction*>(action);
 }
+
+// Would the action take back the boss that the other tank has to keep for now? Taunts at adds stay allowed.
+bool IsUnwantedTaunt(Player* bot, Action* action)
+{
+    std::string const name = action->getName();
+    bool const area = name == "righteous defense" || name == "challenging shout" || name == "challenging roar";
+    if (!area && name != "taunt" && name != "hand of reckoning" && name != "growl" && name != "dark command" &&
+        name != "death grip")
+        return false;
+
+    ObjectGuid const boss = FindTankSwapHeldBossGuid(bot);
+    if (boss.IsEmpty())
+        return false;
+
+    Unit* target = area ? nullptr : action->GetTarget();
+    return !target || target->GetGUID() == boss;
+}
 }  // namespace
 
 float MopMovementMultiplier::GetValue(Action* action)
 {
-    if (!IsOtherMovement(action))
+    // Keeping apart from the others is the least of the encounter moves.
+    if (!IsOtherMovement(action) && !dynamic_cast<MopLooseGroupAction*>(action))
         return 1.0f;
 
     // Nothing takes the bot out of the safe spot.
@@ -44,8 +62,8 @@ float MopMovementMultiplier::GetValue(Action* action)
     if (spotRule && spotRule->roles)
         return 0.0f;
 
-    // The generic AoE avoidance still moves in the other cases.
-    if (dynamic_cast<AvoidAoeAction*>(action))
+    // The generic AoE avoidance and the loose group still move in the other cases.
+    if (dynamic_cast<AvoidAoeAction*>(action) || dynamic_cast<MopLooseGroupAction*>(action))
         return 1.0f;
 
     // Melee that chase the boss would walk back into the blast, into the cone or back to the group.
@@ -64,6 +82,9 @@ float MopTargetMultiplier::GetValue(Action* action)
 
     if (dynamic_cast<MopAttackPriorityAddAction*>(action))
         return 1.0f;
+
+    if (IsUnwantedTaunt(bot, action))
+        return 0.0f;
 
     Action::ActionThreatType const threat = action->getThreatType();
     if (threat == Action::ActionThreatType::None && !dynamic_cast<MeleeAction*>(action))

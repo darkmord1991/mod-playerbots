@@ -75,6 +75,9 @@ namespace DCBotRunEngine
         ClearStatus (*status)(Player* leader) = nullptr;
         bool (*skip)(Player* leader, Player* owner) = nullptr;
         bool (*resume)(Player* leader, Player* owner) = nullptr;
+        // Everybody of a raid is dead, and corpses do not think: revives the group at the last place it has earned and
+        // gets the clear ready for the next attempt. False when the engine knows no place for it.
+        bool (*regroup)(Player* leader) = nullptr;
         void (*stop)(Player* leader, std::string const& reason) = nullptr;
         // Scripted area triggers on behalf of a party without a game client, one relay per run.
         void (*armRelay)(uint32 runId, uint32 mapId) = nullptr;

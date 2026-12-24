@@ -16,12 +16,31 @@
 #include "ObjectAccessor.h"
 #include "Pet.h"
 #include "Playerbots.h"
+#include "Timer.h"
 
 using namespace MopDungeonBots;
 
 namespace
 {
 constexpr float USE_DISTANCE = 4.0f;
+constexpr uint32 LOOSE_STEP_PAUSE_MS = 8000;
+
+std::string GetTauntSpell(Player* bot)
+{
+    switch (bot->getClass())
+    {
+        case CLASS_WARRIOR:
+            return "taunt";
+        case CLASS_PALADIN:
+            return "hand of reckoning";
+        case CLASS_DRUID:
+            return "growl";
+        case CLASS_DEATH_KNIGHT:
+            return "dark command";
+        default:
+            return {};
+    }
+}
 }  // namespace
 
 bool MopMovementAction::WalkTo(Position const& spot)
@@ -125,7 +144,29 @@ bool MopLooseGroupAction::Execute(Event /*event*/)
 {
     Player* partner = botAI->GetPlayer(AI_VALUE(ObjectGuid, "mop loose partner"));
     float const distance = GetLooseDistance(bot);
-    return partner && distance > 0.0f && EscapeFrom(partner->GetPosition(), distance, {});
+    if (!partner || distance <= 0.0f || !IsMovingAllowed() ||
+        IsWaitingForLastMove(MovementPriority::MOVEMENT_FORCED))
+        return false;
+
+    // Healers have no target of their own: they stay near the tank.
+    Unit* target = AI_VALUE(Unit*, "current target");
+    if (!target)
+        target = AI_VALUE(Unit*, "main tank");
+
+    Position spot;
+    if (FindLooseSpot(bot, target, spot))
+        return WalkTo(spot);
+
+    // It is too narrow for everybody: a step away from the nearest one, but not again and again.
+    uint32 const now = getMSTime();
+    if (_lastStep && getMSTimeDiff(_lastStep, now) < LOOSE_STEP_PAUSE_MS)
+        return false;
+
+    if (!EscapeFrom(partner->GetPosition(), distance, {}))
+        return false;
+
+    _lastStep = now;
+    return true;
 }
 
 bool MopSpecialSpotAction::Execute(Event /*event*/)
@@ -178,6 +219,33 @@ bool MopAttackPriorityAddAction::Execute(Event /*event*/)
         return false;
 
     return Attack(add);
+}
+
+bool MopTankSwapAction::Execute(Event /*event*/)
+{
+    Unit* boss = botAI->GetUnit(AI_VALUE(ObjectGuid, "mop tank swap boss"));
+    if (!boss)
+        return false;
+
+    std::string const taunt = GetTauntSpell(bot);
+    if (!taunt.empty() && botAI->CanCastSpell(taunt, boss) && botAI->CastSpell(taunt, boss))
+        return true;
+
+    // Out of reach or on cooldown: at least go for the boss.
+    return AI_VALUE(Unit*, "current target") != boss && Attack(boss);
+}
+
+bool MopControlAddAction::Execute(Event /*event*/)
+{
+    Creature* add = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop control add"));
+    uint32 const spell = add ? GetControlSpell(bot, add) : 0;
+    if (!spell)
+        return false;
+
+    if (bot->isMoving())
+        bot->StopMoving();
+
+    return botAI->CastSpell(spell, add);
 }
 
 bool MopHoldFireAction::Execute(Event /*event*/)

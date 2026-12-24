@@ -63,6 +63,9 @@ class MopLooseGroupAction : public MopMovementAction
 public:
     MopLooseGroupAction(PlayerbotAI* botAI) : MopMovementAction(botAI, "mop loose group") {}
     bool Execute(Event event) override;
+
+private:
+    uint32 _lastStep = 0;
 };
 
 class MopSpecialSpotAction : public MopMovementAction
@@ -90,6 +93,22 @@ class MopAttackPriorityAddAction : public AttackAction
 {
 public:
     MopAttackPriorityAddAction(PlayerbotAI* botAI) : AttackAction(botAI, "mop attack priority add") {}
+    bool Execute(Event event) override;
+};
+
+// The second tank takes the boss over: its taunt, with the boss as its target.
+class MopTankSwapAction : public AttackAction
+{
+public:
+    MopTankSwapAction(PlayerbotAI* botAI) : AttackAction(botAI, "mop tank swap") {}
+    bool Execute(Event event) override;
+};
+
+// Holds an add with the control spell of the encounter.
+class MopControlAddAction : public Action
+{
+public:
+    MopControlAddAction(PlayerbotAI* botAI) : Action(botAI, "mop control add") {}
     bool Execute(Event event) override;
 };
 

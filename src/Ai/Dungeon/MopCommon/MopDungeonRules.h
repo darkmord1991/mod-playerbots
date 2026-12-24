@@ -9,6 +9,7 @@
 
 #include <array>
 #include <span>
+#include <string>
 
 #include "Define.h"
 #include "Position.h"
@@ -66,7 +67,9 @@ struct RunOutRule
 // A cone or a line in front of the caster, while it casts or channels castSpell or carries aura. People stand out of
 // the arc or further away than range. turn: the caster sweeps the cone round: 1 = to its left (the angle grows),
 // -1 = to its right, CONE_TURN_SEEN = to a random side, the bots watch it. People in the arc go to the side that the
-// cone comes from, people in front of it run ahead of it.
+// cone comes from, people in front of it run ahead of it. spareVictim: whom the caster attacks stays, for a frontal
+// attack that never ends; the second tank leaves like the others. facingDeg: where the middle of the cone is, from the
+// caster's front to its left (180 = behind it); an attack to two sides needs two rows.
 constexpr int8 CONE_TURN_SEEN = 2;
 
 struct ConeRule
@@ -78,6 +81,8 @@ struct ConeRule
     float range;
     int8 turn = 0;
     uint8 roles = ROLE_ALL;
+    bool spareVictim = false;
+    float facingDeg = 0.0f;
 };
 
 // Everyone stands within holdRadius of the nearest living anchor creature while the boss fights (and casts castSpell or
@@ -115,7 +120,8 @@ struct LooseGroupRule
 // While the boss fights (and carries bossAura, if set, in minStacks or more), these roles attack the adds first, in the
 // order of the row. Adds out of sight do not count, but a bot that attacks one already goes after it; with needsSight
 // it drops that one as well (a shut door). onlyInCombat: only adds that are in the fight already, not those of the next
-// pack.
+// pack. sameTarget: all bots hit the same one, the add with the least health; otherwise each takes the nearest.
+// offTankOnly: not the tank whom bossEntry attacks; he would pull the boss along.
 struct PriorityAddRule
 {
     uint32 bossEntry;
@@ -125,6 +131,8 @@ struct PriorityAddRule
     uint8 minStacks = 1;
     bool onlyInCombat = false;
     bool needsSight = false;
+    bool sameTarget = false;
+    bool offTankOnly = false;
 };
 
 // Nobody of these roles hits the unit while it carries aura (reflection, a shield that heals it, a punished stance).
@@ -166,6 +174,50 @@ struct UseRule
     uint32 objectAura = 0;
 };
 
+// Raids: the tank that has the boss carries aura in stacks or more, and a second tank that carries less of it taunts
+// the boss away.
+struct TankSwapRule
+{
+    uint32 bossEntry;
+    uint32 aura;
+    uint8 stacks = 1;
+};
+
+// Bots hold up to maxHeld of the adds at a time with spell, a control effect of the encounter that any player can cast
+// and that a blow breaks. They choose adds that nobody attacks, and everybody leaves a held one alone. whileEntry: only
+// as long as one of these lives.
+struct ControlRule
+{
+    uint32 bossEntry;
+    uint32 addEntry;
+    uint32 spell;
+    uint8 maxHeld;
+    uint32 whileEntry = 0;
+    float range = 38.0f;
+    uint8 roles = ROLE_RANGED_DPS;
+};
+
+// These roles never choose the creature as a target (a passive add that lures the tank away, one whose death hurts
+// everybody), only while it carries needAura if one is set. holdArea: no area attacks beside it either. heightGap: only
+// while it is this far above or below the bot, on another floor.
+struct IgnoreRule
+{
+    uint32 entry;
+    uint32 needAura = 0;
+    uint8 roles = ROLE_ALL;
+    bool holdArea = false;
+    float heightGap = 0.0f;
+};
+
+// Several bosses at the same time that the tanks share out. A tank bot leaves alone what another tank holds; the one
+// with the fewest takes what no tank holds, and what a tank with more than one of them cannot reach. apart: one tank
+// must not hold two of them at all, although it reaches both.
+struct TankSplitRule
+{
+    std::array<uint32, 8> entries;
+    bool apart = false;
+};
+
 // Where a mechanic that fits no row sends the bot now. straight: a line through the air instead of a path. hold: no new
 // step; the bot stays, or ends the step that runs, and nothing else moves it.
 struct SpecialSpot
@@ -193,6 +245,10 @@ struct DungeonRules
     std::span<HoldFireRule const> holdFires = {};
     std::span<TankSpotRule const> tankSpots = {};
     std::span<UseRule const> uses = {};
+    std::span<TankSwapRule const> tankSwaps = {};
+    std::span<ControlRule const> controls = {};
+    std::span<IgnoreRule const> ignores = {};
+    std::span<TankSplitRule const> tankSplits = {};
     SpecialSpotFinder specialSpot = nullptr;
 };
 
@@ -206,8 +262,14 @@ extern DungeonRules const RULES_SCARLET_HALLS;             // 1001, mop-sh
 extern DungeonRules const RULES_SCARLET_MONASTERY;         // 1004, mop-sm
 extern DungeonRules const RULES_SCHOLOMANCE;               // 1007, mop-scholo
 extern DungeonRules const RULES_SIEGE_OF_NIUZAO_TEMPLE;    // 1011, mop-snt
+extern DungeonRules const RULES_TERRACE_OF_ENDLESS_SPRING; // 996, mop-tes
+extern DungeonRules const RULES_MOGUSHAN_VAULTS;           // 1008, mop-msv
+extern DungeonRules const RULES_HEART_OF_FEAR;             // 1009, mop-hof
+extern DungeonRules const RULES_THRONE_OF_THUNDER;         // 1098, mop-tot
+extern DungeonRules const RULES_SIEGE_OF_ORGRIMMAR;        // 1136, mop-soo
 
 DungeonRules const* GetDungeonRules(uint32 mapId);
+DungeonRules const* GetDungeonRules(std::string const& strategy);
 }  // namespace MopDungeonBots
 
 #endif
