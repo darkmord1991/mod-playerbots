@@ -43,6 +43,22 @@ bool PossibleTargetsValue::AcceptUnit(Unit* unit)
     if (!AttackersValue::IsPossibleTarget(unit, bot, range))
         return false;
 
+    // DarkChaos: pets and quest companions stand on the side of their owner. Outside battlegrounds a bot does not
+    // start a fight with the one of another bot or of a player without the PvP flag, else bot and owner kill each
+    // other over it.
+    if (!unit->IsPlayer())
+    {
+        Player* owner = unit->GetCharmerOrOwnerPlayerOrPlayerItself();
+        if (owner && owner != bot && bot->GetVictim() != unit && unit->GetVictim() != bot && !bot->InBattleground() &&
+            !bot->InArena() && !bot->InBattlefield() && botAI->rpgInfo.GetStatus() != RPG_OUTDOOR_PVP &&
+            !(bot->duel && bot->duel->Opponent == owner))
+        {
+            WorldSession const* session = owner->GetSession();
+            if (!owner->IsPvP() || (session && session->IsBot()))
+                return false;
+        }
+    }
+
     // Level-based PvP restrictions
     if (unit->IsPlayer())
     {
