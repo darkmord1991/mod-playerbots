@@ -3116,6 +3116,44 @@ bool MoveAwayFromPlayerWithDebuffAction::isPossible()
     return bot->CanFreeMove();
 }
 
+// The navmesh covers only the surface of deep water, not the water below it. A path to a goal under water thus ends right
+// over the goal. True if a swimming bot can go to the goal in a straight line: no wall, no ground and no air between them.
+static bool CanDiveStraightTo(Player* bot, WorldPosition const& goal)
+{
+    constexpr float DIVE_MAX_DISTANCE = 120.0f;
+    constexpr float DIVE_CHECK_STEP = 5.0f;
+
+    if (bot->GetTransport() || !bot->IsInWater() || bot->GetMapId() != goal.GetMapId())
+        return false;
+
+    float const distance = bot->GetExactDist(goal);
+    if (distance > DIVE_MAX_DISTANCE)
+        return false;
+
+    Map* map = bot->GetMap();
+    uint32 const phaseMask = bot->GetPhaseMask();
+    float const height = bot->GetCollisionHeight();
+    if (!map->IsUnderWater(phaseMask, goal.GetPositionX(), goal.GetPositionY(), goal.GetPositionZ(), height))
+        return false;
+
+    G3D::Vector3 const from(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+    G3D::Vector3 const to(goal.GetPositionX(), goal.GetPositionY(), goal.GetPositionZ());
+    if (!map->isInLineOfSight(from.x, from.y, from.z + 1.0f, to.x, to.y, to.z + 1.0f, phaseMask,
+                              LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
+        return false;
+
+    // The line of sight does not see the terrain.
+    int32 const steps = static_cast<int32>(distance / DIVE_CHECK_STEP);
+    for (int32 i = 1; i <= steps; ++i)
+    {
+        G3D::Vector3 const point = from + (to - from) * (static_cast<float>(i) / static_cast<float>(steps + 1));
+        if (map->GetGridHeight(point.x, point.y) > point.z ||
+            !map->IsInWater(phaseMask, point.x, point.y, point.z, height))
+            return false;
+    }
+    return true;
+}
+
 // Makes a TravelPath from start to end. It uses the cached path when it is still valid, a
 // node graph route for long trips or trips to a different map, and an mmap probe for all others.
 TravelPath MovementAction::ResolveMovePath(WorldPosition startPos, WorldPosition endPos, LastMovement& lastMove,
@@ -3125,6 +3163,12 @@ TravelPath MovementAction::ResolveMovePath(WorldPosition startPos, WorldPosition
 
     float const totalDistance = startPos.distance(endPos);
     float const maxDistChange = totalDistance * 0.1f;
+
+    if (CanDiveStraightTo(bot, endPos))
+    {
+        lastMove.partialPathDest = WorldPosition();
+        return TravelPath(std::vector<WorldPosition>{startPos, endPos});
+    }
 
     // 8.1 Check if the bot has a cached path, and if the bot can still use it (same map or on a transport).
     float const joinDistSq = sPlayerbotAIConfig.ReactDistance * sPlayerbotAIConfig.ReactDistance;
