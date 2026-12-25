@@ -90,10 +90,16 @@ BloodDKStrategy::BloodDKStrategy(PlayerbotAI* botAI) : GenericDKStrategy(botAI)
 
 std::vector<NextAction> BloodDKStrategy::getDefaultActions()
 {
+    // DarkChaos: a second Icy Touch before Heart Strike is for threat. Above 80 a normal target dies in 5-10 s, so a
+    // Blood death knight on its own spent its frost and unholy runes and hardly ever used the blood runes: Heart
+    // Strike fell from 1.3 casts a fight (61-80) to 0.03 (230). In a group the order stays.
+    Player* bot = botAI->GetBot();
+    bool const alone = bot->GetLevel() > 80 && !bot->GetGroup();
+
     return {
         NextAction("rune strike", ACTION_DEFAULT + 0.6f),
-        NextAction("icy touch", ACTION_DEFAULT + 0.5f),
-        NextAction("heart strike", ACTION_DEFAULT + 0.4f),
+        NextAction("icy touch", ACTION_DEFAULT + (alone ? 0.4f : 0.5f)),
+        NextAction("heart strike", ACTION_DEFAULT + (alone ? 0.5f : 0.4f)),
         NextAction("dancing rune weapon", ACTION_DEFAULT + 0.3f),
         NextAction("death coil", ACTION_DEFAULT + 0.2f),
         NextAction("horn of winter", ACTION_DEFAULT + 0.1f),

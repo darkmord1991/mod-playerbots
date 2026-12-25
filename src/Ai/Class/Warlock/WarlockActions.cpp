@@ -25,6 +25,24 @@ const int ITEM_SOUL_SHARD = 6265;
 // Checks if the bot has less than 26 soul shards, and if so, allows casting Drain Soul
 bool CastDrainSoulAction::isUseful() { return AI_VALUE2(uint32, "item count", "soul shard") < 26; }
 
+// Above 80 a normal target dies in 5-9 s and Curse of Agony does most of its damage late, so Affliction,
+// which has two casts more to make first, keeps it for targets that live longer (elites, bosses).
+static bool KeepsCurseForLongFights(Player* bot, PlayerbotAI* botAI)
+{
+    return bot->GetLevel() > 80 && botAI->HasStrategy("affli", BOT_STATE_COMBAT);
+}
+
+bool CastCurseOfAgonyAction::isUseful()
+{
+    // Otherwise: bypass TTL check
+    return KeepsCurseForLongFights(bot, botAI) ? CastDebuffSpellAction::isUseful() : CastAuraSpellAction::isUseful();
+}
+
+bool CastCurseOfAgonyOnAttackerAction::isUseful()
+{
+    return KeepsCurseForLongFights(bot, botAI) ? CastDebuffSpellAction::isUseful() : CastAuraSpellAction::isUseful();
+}
+
 // Checks if the bot's health is above a certain threshold, and if so, allows casting Life Tap
 bool CastLifeTapAction::isUseful() { return AI_VALUE2(uint8, "health", "self target") > sPlayerbotAIConfig.LowHealth; }
 

@@ -158,6 +158,15 @@ bool ImprovedScorchTrigger::IsActive()
                                                             // Improved Scorch
                                                             22959};
 
+    // DarkChaos: from level 195 on a normal target dies in two or three Fireballs. Scorch first cost a fire mage a
+    // third of the kill time there, so only targets that live longer (elites, bosses) get the debuff. "estimated
+    // group dps" is 3-4 times too high above 80: 3 stand for about 10 real seconds.
+    constexpr uint8 SHORT_FIGHT_LEVEL = 195;
+    constexpr float SCORCH_LIFETIME = 3.0f;
+    if (bot->GetLevel() >= SHORT_FIGHT_LEVEL &&
+        target->GetHealth() / AI_VALUE(float, "estimated group dps") < SCORCH_LIFETIME)
+        return false;
+
     for (uint32 spellId : ImprovedScorchExclusiveDebuffs)
     {
         if (target->HasAura(spellId))

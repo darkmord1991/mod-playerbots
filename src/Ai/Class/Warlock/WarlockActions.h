@@ -320,29 +320,28 @@ public:
     }
 };
 
+// Seconds of "estimated group dps" the target must have left. That estimate is
+// 3-4 times too high above 80, so 3 stand for about 10 real seconds.
+constexpr float CURSE_OF_AGONY_LIFETIME = 3.0f;
+
 class CastCurseOfAgonyAction : public CastDebuffSpellAction
 {
 public:
-    CastCurseOfAgonyAction(PlayerbotAI* botAI) : CastDebuffSpellAction(botAI, "curse of agony", true) {}
-    bool isUseful() override
+    CastCurseOfAgonyAction(PlayerbotAI* botAI)
+        : CastDebuffSpellAction(botAI, "curse of agony", true, CURSE_OF_AGONY_LIFETIME)
     {
-        // Bypass TTL check
-        return CastAuraSpellAction::isUseful();
     }
+    bool isUseful() override;
 };
 
 class CastCurseOfAgonyOnAttackerAction : public CastDebuffSpellOnAttackerAction
 {
 public:
     CastCurseOfAgonyOnAttackerAction(PlayerbotAI* botAI)
-        : CastDebuffSpellOnAttackerAction(botAI, "curse of agony", true)
+        : CastDebuffSpellOnAttackerAction(botAI, "curse of agony", true, CURSE_OF_AGONY_LIFETIME)
     {
     }
-    bool isUseful() override
-    {
-        // Bypass TTL check
-        return CastAuraSpellAction::isUseful();
-    }
+    bool isUseful() override;
 };
 
 class CastCurseOfTheElementsAction : public CastDebuffSpellAction
