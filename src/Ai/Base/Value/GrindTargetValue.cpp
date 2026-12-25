@@ -66,6 +66,14 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
     float distance = 0;
     Unit* result = nullptr;
     std::unordered_map<uint32, bool> needForQuestMap;
+    auto const isNeededForQuest = [&](Unit* unit)
+    {
+        auto const [needed, isNew] = needForQuestMap.try_emplace(unit->GetEntry(), false);
+        if (isNew)
+            needed->second = needForQuest(unit);
+
+        return needed->second;
+    };
 
     for (ObjectGuid const guid : targets)
     {
@@ -83,7 +91,9 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
         if (!bot->IsHostileTo(unit) && unit->GetNpcFlags() != UNIT_NPC_FLAG_NONE)
             continue;
 
-        if (!bot->isHonorOrXPTarget(unit))
+        // DarkChaos: a creature too low to give experience is fought when the quest the bot is out for asks for it.
+        if (!bot->isHonorOrXPTarget(unit) &&
+            (!unit->IsCreature() || botAI->rpgInfo.GetStatus() != RPG_DO_QUEST || !isNeededForQuest(unit)))
             continue;
 
         if (abs(bot->GetPositionZ() - unit->GetPositionZ()) > INTERACTION_DISTANCE)
@@ -125,10 +135,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
         bool outOfAggro = unit->ToCreature() && bot->GetDistance(unit) > aggroRange;
         if (inactiveGrindStatus && outOfAggro)
         {
-            if (needForQuestMap.find(unit->GetEntry()) == needForQuestMap.end())
-                needForQuestMap[unit->GetEntry()] = needForQuest(unit);
-
-            if (!needForQuestMap[unit->GetEntry()])
+            if (!isNeededForQuest(unit))
                 continue;
         }
 
@@ -165,6 +172,14 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
 
 bool GrindTargetValue::needForQuest(Unit* target)
 {
+    CreatureTemplate const* proto = target->IsCreature() ? target->ToCreature()->GetCreatureTemplate() : nullptr;
+    auto const givesCredit = [&](uint32 credit)
+    {
+        return target->GetEntry() == credit ||
+               (proto && std::find(std::begin(proto->KillCredit), std::end(proto->KillCredit), credit) !=
+                             std::end(proto->KillCredit));
+    };
+
     QuestStatusMap& questMap = bot->getQuestStatusMap();
     for (auto& quest : questMap)
     {
@@ -194,7 +209,7 @@ bool GrindTargetValue::needForQuest(Unit* target)
                     int required = questTemplate->RequiredNpcOrGoCount[j];
                     int available = questStatus->CreatureOrGOCount[j];
 
-                    if (required && available < required && target->GetEntry() == uint32(entry))
+                    if (required && available < required && givesCredit(uint32(entry)))
                         return true;
                 }
             }
