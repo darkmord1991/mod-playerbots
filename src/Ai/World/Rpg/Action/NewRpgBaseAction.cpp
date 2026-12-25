@@ -11,6 +11,7 @@
 #include "DCCraterQuestline.h"
 #include "DCQuestSpawnIndex.h"
 #include "DCQuestTalk.h"
+#include "DCWorldQuests.h"
 #include "GameObject.h"
 #include "GatherNodeMgr.h"
 #include "GossipDef.h"
@@ -1143,6 +1144,7 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
         case RPG_DO_QUEST:
         {
             std::vector<std::pair<float, uint32>> availableQuests;  // how far away, quest
+            std::vector<uint32> worldQuests;
             uint32 nearestTurnIn = 0;
             float turnInDistance = std::numeric_limits<float>::max();
             for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
@@ -1165,6 +1167,8 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
                         nearestPoint = std::min(nearestPoint, bot->GetDistance2d(poi.pos.x, poi.pos.y));
 
                     availableQuests.emplace_back(nearestPoint, questId);
+                    if (DCWorldQuests::IsForBots(questId))
+                        worldQuests.push_back(questId);
 
                     // It is handed in at the first point (DoCompletedQuest).
                     float const distance = bot->GetDistance2d(poiInfo[0].pos.x, poiInfo[0].pos.y);
@@ -1186,7 +1190,9 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
                 // (5.6 of the 20+ quests in a full log), and as OrganizeQuestLog keeps them, every new quest pushed
                 // an open one out: 28% of all quests taken were dropped again.
                 uint32 questId = SelectNearQuest(availableQuests);
-                if (nearestTurnIn && urand(1, 100) <= turnInFirstChance)
+                if (!worldQuests.empty() && urand(1, 100) <= worldQuestFirstChance)
+                    questId = worldQuests[urand(0, worldQuests.size() - 1)];
+                else if (nearestTurnIn && urand(1, 100) <= turnInFirstChance)
                 {
                     questId = nearestTurnIn;
                     lastTurnInQuest = nearestTurnIn;

@@ -11,6 +11,7 @@
 #include "BattlegroundMgr.h"
 #include "BotStartLocation.h"
 #include "DCQuestSpawnIndex.h"
+#include "DCWorldQuests.h"
 #include "Cell.h"
 #include "CellImpl.h"
 #include "ChannelMgr.h"
@@ -1967,9 +1968,13 @@ bool RandomPlayerbotMgr::ProcessBot(Player* bot)
         {
             LOG_DEBUG("playerbots", "Bot #{} <{}>: teleport for level and refresh", botId, bot->GetName());
             Refresh(bot);
-            RandomTeleportForLevel(bot);
             uint32 time = urand(sPlayerbotAIConfig.MinRandomBotTeleportInterval,
                                 sPlayerbotAIConfig.MaxRandomBotTeleportInterval);
+            // DarkChaos: world quests keep a bot busy for less than an hour, and it may find nothing else there.
+            if (TeleportToWorldQuests(bot))
+                time = std::min<uint32>(time, urand(40 * MINUTE, 60 * MINUTE));
+            else
+                RandomTeleportForLevel(bot);
             ScheduleTeleport(botId, time);
             return true;
         }
@@ -2112,27 +2117,27 @@ bool RandomPlayerbotMgr::LevelTeleportGuard()
     return sConfigMgr->GetOption<bool>("Playerbots.DCLevelupTeleportGuard", true, false);
 }
 
-void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth, bool guardArrival)
+bool RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth, bool guardArrival)
 {
     // ignore when alrdy teleported or not in the world yet.
     if (bot->IsBeingTeleported() || !bot->IsInWorld())
-        return;
+        return false;
 
     // no teleport / movement update when rooted.
     if (bot->IsRooted())
-        return;
+        return false;
 
     // ignore when in queue for battle grounds.
     if (bot->InBattlegroundQueue())
-        return;
+        return false;
 
     // ignore when in battle grounds or arena.
     if (bot->InBattleground() || bot->InArena())
-        return;
+        return false;
 
     // ignore when in group (e.g. world, dungeons, raids) and leader is not a player.
     if (bot->GetGroup() && !bot->GetGroup()->IsLeader(bot->GetGUID()))
-        return;
+        return false;
 
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
     if (botAI)
@@ -2140,7 +2145,7 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
         // ignore when in when taxi with boat/zeppelin and has players nearby
         if (bot->HasUnitMovementFlag(MOVEMENTFLAG_ONTRANSPORT) && bot->HasUnitState(UNIT_STATE_IGNORE_PATHFINDING) &&
             botAI->HasPlayerNearby())
-            return;
+            return false;
     }
 
     // if (sPlayerbotAIConfig.RandomBotRpgChance < 0)
@@ -2149,7 +2154,7 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
     if (locs.empty())
     {
         LOG_DEBUG("playerbots", "Cannot teleport bot {} - no locations available", bot->GetName().c_str());
-        return;
+        return false;
     }
 
     std::vector<WorldPosition> tlocs;
@@ -2187,7 +2192,7 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
     if (tlocs.empty())
     {
         LOG_DEBUG("playerbots", "Cannot teleport bot {} - all locations removed by filter", bot->GetName().c_str());
-        return;
+        return false;
     }
 
     PerfMonitorOperation* pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "RandomTeleportByLocations");
@@ -2284,7 +2289,7 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
         if (pmo)
             pmo->finish();
 
-        return;
+        return true;
     }
 
     if (pmo)
@@ -2292,6 +2297,8 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
 
     // LOG_ERROR("playerbots", "Cannot teleport bot {} - no locations available ({} locations)", bot->GetName().c_str(),
     //           tlocs.size());
+
+    return false;
 }
 
 void RandomPlayerbotMgr::PrepareAddclassCache()
@@ -2356,6 +2363,24 @@ void RandomPlayerbotMgr::InitArenaTeams()
              RandomPlayerbotFactory::GetBotArenaTeamCount(ARENA_TYPE_2v2), sPlayerbotAIConfig.RandomBotArenaTeam2v2Count,
              RandomPlayerbotFactory::GetBotArenaTeamCount(ARENA_TYPE_3v3), sPlayerbotAIConfig.RandomBotArenaTeam3v3Count,
              RandomPlayerbotFactory::GetBotArenaTeamCount(ARENA_TYPE_5v5), sPlayerbotAIConfig.RandomBotArenaTeam5v5Count);
+}
+
+bool RandomPlayerbotMgr::TeleportToWorldQuests(Player* bot)
+{
+    if (sPlayerbotAIConfig.RandomBotConcentrateInPlayerZone || StaysInCrater(bot))
+        return false;
+
+    for (auto const& [mapId, chance] : sPlayerbotAIConfig.DCWorldQuestVisits)
+    {
+        if (!roll_chance_i(chance))
+            continue;
+
+        std::vector<WorldLocation> scouts = DCWorldQuests::GetScouts(bot, mapId);
+        if (!scouts.empty() && RandomTeleport(bot, scouts, /*hearth=*/false, /*guardArrival=*/true))
+            return true;
+    }
+
+    return false;
 }
 
 void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)

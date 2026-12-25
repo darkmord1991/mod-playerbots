@@ -16,6 +16,7 @@
 #include "DCQuestSpawnIndex.h"
 #include "DCQuestTalk.h"
 #include "DCSpawnEntries.h"
+#include "DCWorldQuests.h"
 #include "DatabaseEnv.h"
 #include "GameEventMgr.h"
 #include "Log.h"
@@ -2543,6 +2544,7 @@ void TravelMgr::Init()
             // Startup, world thread: loads the item sources from the world DB, then builds the index the
             // quest-giver index below and the bots' quest choice read.
             DCQuestSpawnIndex::Init();
+            DCWorldQuests::Init();
 
             if (sPlayerbotAIConfig.ProbTeleToQuestGivers > 0.0f)
                 PrepareQuestGiverTeleportIndex();

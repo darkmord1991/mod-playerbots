@@ -862,6 +862,8 @@ bool PlayerbotAIConfig::Initialize()
     DCPointCreditQuests.clear();
     LoadList<std::vector<uint32>>(
         sConfigMgr->GetOption<std::string>("Playerbots.DCLevelAreas.PointCreditQuests", ""), DCPointCreditQuests);
+    parseMapPairs(sConfigMgr->GetOption<std::string>("Playerbots.DCLevelAreas.WorldQuestVisits", ""),
+        DCWorldQuestVisits);
     DCQuestStatsDumpMinutes = sConfigMgr->GetOption<uint32>("Playerbots.DCQuestStats.DumpMinutes", 0);
     DeathKnightStartLevel = sConfigMgr->GetOption<uint32>("Playerbots.DeathKnightStartLevel", 55);
 

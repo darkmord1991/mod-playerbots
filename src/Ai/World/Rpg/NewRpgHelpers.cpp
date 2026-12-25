@@ -9,6 +9,7 @@
 #include "Creature.h"
 #include "DCCraterQuestline.h"
 #include "DCQuestSpawnIndex.h"
+#include "DCWorldQuests.h"
 #include "GameObject.h"
 #include "GossipDef.h"
 #include "ObjectAccessor.h"
@@ -151,7 +152,15 @@ bool IsQuestWorthDoing(Player* bot, Quest const* quest)
     if (isLowLevelQuest)
         return false;
 
-    if (quest->IsRepeatable())
+    // DarkChaos: world quests are the dailies a bot can do, those of the place it is in. A finished one it can still
+    // hand in.
+    if (DCWorldQuests::IsForBots(quest->GetQuestId()))
+    {
+        if (bot->GetQuestStatus(quest->GetQuestId()) != QUEST_STATUS_COMPLETE &&
+            !DCWorldQuests::IsInReach(bot, quest->GetQuestId()))
+            return false;
+    }
+    else if (quest->IsRepeatable())
         return false;
 
     if (quest->IsSeasonal())

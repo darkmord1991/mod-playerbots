@@ -320,7 +320,10 @@ private:
     bool ProcessBot(uint32 bot);
     void ScheduleRandomize(uint32 bot, uint32 time);
     void RandomTeleport(Player* bot);
-    void RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth = false, bool guardArrival = false);
+    // False: the bot stays where it is.
+    bool RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth = false, bool guardArrival = false);
+    // DarkChaos: to a scout of today's world quests (Playerbots.DCLevelAreas.WorldQuestVisits).
+    bool TeleportToWorldQuests(Player* bot);
     uint32 GetZoneLevel(uint16 mapId, float teleX, float teleY, float teleZ);
     void UpdatePlayerZones();
     // World thread only: where the real players stand, every 2 seconds (RealPlayerNear reads it from map threads).

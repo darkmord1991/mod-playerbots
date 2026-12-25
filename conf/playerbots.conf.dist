@@ -1909,6 +1909,13 @@ Playerbots.DCLevelAreas.PointCreditMaps = ""
 # Default: ""
 Playerbots.DCLevelAreas.PointCreditQuests = ""
 
+# DCLevelAreas.WorldQuestVisits: how often a bot is sent to world quests, as "<map>:<percent>,...". Each time a bot is
+# teleported for its level (Min/MaxRandomBotTeleportInterval), it goes with this chance to a scout who has a world
+# quest for it today instead, and stays 40 to 60 minutes. Only bots whose level fits the quests of that map. Without
+# it bots only do the world quests of the zone they level in. Empty = off.
+# Default: ""
+Playerbots.DCLevelAreas.WorldQuestVisits = ""
+
 # DCLevelAreas.QuestPoiMapAlias: quest POIs stored for the stock map also count on its copy, as
 # "<copy map>:<stock map>,...". The copies keep the stock coordinates. 861 (The Molten Front) is not a
 # copy; its entry only lets its quests, filed under QuestSortID 616 (Hyjal, a map 1 zone), count as local.

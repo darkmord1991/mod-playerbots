@@ -466,6 +466,9 @@ public:
     // objectives that way; see DCQuestSpawnIndex::IsPointGoal.
     std::vector<uint32> DCPointCreditMaps;
     std::vector<uint32> DCPointCreditQuests;
+    // Per map: the chance in percent that a bot's teleport for level goes to the scouts of today's world quests there,
+    // see DCWorldQuests.
+    std::map<uint32, uint32> DCWorldQuestVisits;
     // Minutes between automatic writes of playerbots_quest_stats.json; 0 = only on `rndbot questdump`.
     uint32 DCQuestStatsDumpMinutes;
 

@@ -126,6 +126,8 @@ protected:
     const uint32 questDraws = 3;
     // How often, in percent, a bot that turns to its quests goes to hand in a finished one.
     const uint32 turnInFirstChance = 75;
+    // The same for a world quest in reach: they are gone the next day, and bots come to a scout only for them.
+    const uint32 worldQuestFirstChance = 75;
     /* FOR QUEST GIVER */
     // Time on one giver, walking and interacting, after which it is skipped until the next IDLE.
     const uint32 questGiverGiveUpTime = 60 * IN_MILLISECONDS;
