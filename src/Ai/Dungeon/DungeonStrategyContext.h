@@ -84,6 +84,21 @@ public:
         creators["mop-sm"] = &DungeonStrategyContext::mop_sm;           // Scarlet Monastery
         creators["mop-scholo"] = &DungeonStrategyContext::mop_scholo;   // Scholomance (Mists of Pandaria)
         creators["mop-snt"] = &DungeonStrategyContext::mop_snt;         // Siege of Niuzao Temple
+
+        // Legion, Broken Isles (DarkChaos ports)
+        creators["legion-eoa"] = &DungeonStrategyContext::legion_eoa;  // Eye of Azshara
+        creators["legion-votw"] = &DungeonStrategyContext::legion_votw;  // Vault of the Wardens
+        creators["legion-dht"] = &DungeonStrategyContext::legion_dht;  // Darkheart Thicket
+        creators["legion-brh"] = &DungeonStrategyContext::legion_brh;  // Black Rook Hold
+        creators["legion-nl"] = &DungeonStrategyContext::legion_nl;  // Neltharion's Lair
+        creators["legion-hov"] = &DungeonStrategyContext::legion_hov;  // Halls of Valor
+        creators["legion-mos"] = &DungeonStrategyContext::legion_mos;  // Maw of Souls
+        creators["legion-cos"] = &DungeonStrategyContext::legion_cos;  // Court of Stars
+        creators["legion-arc"] = &DungeonStrategyContext::legion_arc;  // The Arcway
+        creators["legion-vh"] = &DungeonStrategyContext::legion_vh;  // Assault on Violet Hold
+        creators["legion-kara"] = &DungeonStrategyContext::legion_kara;  // Return to Karazhan
+        creators["legion-coen"] = &DungeonStrategyContext::legion_coen;  // Cathedral of Eternal Night
+        creators["legion-seat"] = &DungeonStrategyContext::legion_seat;  // Seat of the Triumvirate
     }
 
 private:
@@ -123,6 +138,19 @@ private:
     static Strategy* mop_sm(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-sm"); }
     static Strategy* mop_scholo(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-scholo"); }
     static Strategy* mop_snt(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-snt"); }
+    static Strategy* legion_eoa(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-eoa"); }
+    static Strategy* legion_votw(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-votw"); }
+    static Strategy* legion_dht(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-dht"); }
+    static Strategy* legion_brh(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-brh"); }
+    static Strategy* legion_nl(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-nl"); }
+    static Strategy* legion_hov(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-hov"); }
+    static Strategy* legion_mos(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-mos"); }
+    static Strategy* legion_cos(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-cos"); }
+    static Strategy* legion_arc(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-arc"); }
+    static Strategy* legion_vh(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-vh"); }
+    static Strategy* legion_kara(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-kara"); }
+    static Strategy* legion_coen(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-coen"); }
+    static Strategy* legion_seat(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-seat"); }
 };
 
 #endif

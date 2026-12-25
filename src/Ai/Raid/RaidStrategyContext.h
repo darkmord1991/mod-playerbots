@@ -66,6 +66,13 @@ public:
         creators["mop-hof"] = &RaidStrategyContext::mop_hof;  // Heart of Fear
         creators["mop-tot"] = &RaidStrategyContext::mop_tot;  // Throne of Thunder
         creators["mop-soo"] = &RaidStrategyContext::mop_soo;  // Siege of Orgrimmar
+
+        // Legion, Broken Isles (DarkChaos ports)
+        creators["legion-en"] = &RaidStrategyContext::legion_en;  // The Emerald Nightmare
+        creators["legion-tov"] = &RaidStrategyContext::legion_tov;  // Trial of Valor
+        creators["legion-nh"] = &RaidStrategyContext::legion_nh;  // The Nighthold
+        creators["legion-tos"] = &RaidStrategyContext::legion_tos;  // Tomb of Sargeras
+        creators["legion-ant"] = &RaidStrategyContext::legion_ant;  // Antorus, the Burning Throne
     }
 
 private:
@@ -96,6 +103,11 @@ private:
     static Strategy* mop_hof(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-hof"); }
     static Strategy* mop_tot(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-tot"); }
     static Strategy* mop_soo(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "mop-soo"); }
+    static Strategy* legion_en(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-en"); }
+    static Strategy* legion_tov(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-tov"); }
+    static Strategy* legion_nh(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-nh"); }
+    static Strategy* legion_tos(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-tos"); }
+    static Strategy* legion_ant(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-ant"); }
 };
 
 #endif

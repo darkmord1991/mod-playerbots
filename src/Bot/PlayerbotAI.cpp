@@ -2732,6 +2732,28 @@ static std::unordered_map<uint32, std::string> const& GetInstanceStrategies()
         {1009, "mop-hof"},     // Heart of Fear
         {1098, "mop-tot"},     // Throne of Thunder
         {1136, "mop-soo"},     // Siege of Orgrimmar
+
+        // DarkChaos: Broken Isles dungeon ports
+        {1456, "legion-eoa"},  // Eye of Azshara
+        {1493, "legion-votw"}, // Vault of the Wardens
+        {1466, "legion-dht"},  // Darkheart Thicket
+        {1501, "legion-brh"},  // Black Rook Hold
+        {1458, "legion-nl"},   // Neltharion's Lair
+        {1477, "legion-hov"},  // Halls of Valor
+        {1492, "legion-mos"},  // Maw of Souls
+        {1571, "legion-cos"},  // Court of Stars
+        {1516, "legion-arc"},  // The Arcway
+        {1544, "legion-vh"},   // Assault on Violet Hold
+        {1651, "legion-kara"}, // Return to Karazhan
+        {1677, "legion-coen"}, // Cathedral of Eternal Night
+        {1753, "legion-seat"}, // Seat of the Triumvirate
+
+        // DarkChaos: Broken Isles raid ports
+        {1520, "legion-en"},   // The Emerald Nightmare
+        {1648, "legion-tov"},  // Trial of Valor
+        {1530, "legion-nh"},   // The Nighthold
+        {1676, "legion-tos"},  // Tomb of Sargeras
+        {1712, "legion-ant"},  // Antorus, the Burning Throne
     };
 
     return instanceStrategies;

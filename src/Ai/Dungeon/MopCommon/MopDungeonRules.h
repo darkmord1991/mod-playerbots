@@ -270,6 +270,26 @@ extern DungeonRules const RULES_HEART_OF_FEAR;             // 1009, mop-hof
 extern DungeonRules const RULES_THRONE_OF_THUNDER;         // 1098, mop-tot
 extern DungeonRules const RULES_SIEGE_OF_ORGRIMMAR;        // 1136, mop-soo
 
+// Broken Isles, files LegionRules*.cpp.
+extern DungeonRules const RULES_LEGION_EYE_OF_AZSHARA;                  // 1456, legion-eoa
+extern DungeonRules const RULES_LEGION_VAULT_OF_THE_WARDENS;            // 1493, legion-votw
+extern DungeonRules const RULES_LEGION_DARKHEART_THICKET;               // 1466, legion-dht
+extern DungeonRules const RULES_LEGION_BLACK_ROOK_HOLD;                 // 1501, legion-brh
+extern DungeonRules const RULES_LEGION_NELTHARIONS_LAIR;                // 1458, legion-nl
+extern DungeonRules const RULES_LEGION_HALLS_OF_VALOR;                  // 1477, legion-hov
+extern DungeonRules const RULES_LEGION_MAW_OF_SOULS;                    // 1492, legion-mos
+extern DungeonRules const RULES_LEGION_COURT_OF_STARS;                  // 1571, legion-cos
+extern DungeonRules const RULES_LEGION_THE_ARCWAY;                      // 1516, legion-arc
+extern DungeonRules const RULES_LEGION_VIOLET_HOLD_LEGION;              // 1544, legion-vh
+extern DungeonRules const RULES_LEGION_RETURN_TO_KARAZHAN;              // 1651, legion-kara
+extern DungeonRules const RULES_LEGION_CATHEDRAL_OF_ETERNAL_NIGHT;      // 1677, legion-coen
+extern DungeonRules const RULES_LEGION_SEAT_OF_THE_TRIUMVIRATE;         // 1753, legion-seat
+extern DungeonRules const RULES_LEGION_EMERALD_NIGHTMARE;               // 1520, legion-en
+extern DungeonRules const RULES_LEGION_TRIAL_OF_VALOR;                  // 1648, legion-tov
+extern DungeonRules const RULES_LEGION_THE_NIGHTHOLD;                   // 1530, legion-nh
+extern DungeonRules const RULES_LEGION_TOMB_OF_SARGERAS;                // 1676, legion-tos
+extern DungeonRules const RULES_LEGION_ANTORUS;                         // 1712, legion-ant
+
 DungeonRules const* GetDungeonRules(uint32 mapId);
 DungeonRules const* GetDungeonRules(std::string const& strategy);
 }  // namespace MopDungeonBots
