@@ -44,7 +44,7 @@ static void QueueLootRoll(Player* bot, ObjectGuid rollGuid, uint8 vote)
 
     WorldPacket* packet = new WorldPacket(CMSG_LOOT_ROLL, 8 + 4 + 1);
     *packet << rollGuid;
-    *packet << uint32(0);  // item slot, unused by the handler
+    *packet << uint32(0);  // item slot, only read with the guid of the looted object
     *packet << vote;
     bot->GetSession()->QueuePacket(packet);
 }
@@ -208,7 +208,7 @@ bool MasterLootRollAction::Execute(Event event)
     Player* bot = QueryItemUsageAction::botAI->GetBot();
 
     WorldPacket p(event.getPacket());  // WorldPacket packet for CMSG_LOOT_ROLL, (8+4+1)
-    ObjectGuid creatureGuid;
+    ObjectGuid lootedGuid;
     uint32 mapId;
     uint32 itemSlot;
     uint32 itemId;
@@ -218,9 +218,9 @@ bool MasterLootRollAction::Execute(Event event)
     uint32 timeout;
 
     p.rpos(0);              // reset packet pointer
-    p >> creatureGuid;      // creature guid what we're looting
+    p >> lootedGuid;        // corpse or chest, shared by all its rolls
     p >> mapId;             /// 3.3.3 mapid
-    p >> itemSlot;          // the itemEntryId for the item that shall be rolled for
+    p >> itemSlot;          // slot in this bot's loot window
     p >> itemId;            // the itemEntryId for the item that shall be rolled for
     p >> randomSuffix;      // randomSuffix
     p >> randomPropertyId;  // item random property ID
@@ -235,9 +235,22 @@ bool MasterLootRollAction::Execute(Event event)
     if (!group)
         return false;
 
-    QueueLootRoll(bot, creatureGuid, CalculateRollVote(proto));
+    // Vote with the guid of the roll itself: QueueLootRoll sends one vote per guid, and one corpse can have many rolls
+    for (Roll const* roll : group->GetRolls())
+    {
+        if (roll->lootedGUID != lootedGuid || !roll->isValid() || !roll->IsVotePending(bot->GetGUID()) ||
+            roll->GetSlotFor(bot->GetGUID()) != itemSlot)
+            continue;
 
-    return true;
+        RollVote vote = CalculateRollVote(proto);
+        if (!roll->IsVoteAllowed(bot->GetGUID(), vote))
+            vote = GREED;
+
+        QueueLootRoll(bot, roll->itemGUID, vote);
+        return true;
+    }
+
+    return false;
 }
 
 bool RollUniqueCheck(ItemTemplate const* proto, Player* bot)
