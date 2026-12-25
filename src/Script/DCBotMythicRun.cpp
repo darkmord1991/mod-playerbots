@@ -95,6 +95,8 @@ namespace
     constexpr uint32 COUNTDOWN_TIMEOUT_MS = 60 * IN_MILLISECONDS;
     // Tank displacement between samples that counts as moving on.
     constexpr float PROGRESS_MOVE_DISTANCE = 5.0f;
+    // Longer than any boss's time limit.
+    constexpr uint32 FIGHT_AS_PROGRESS_MS = 20 * MINUTE * IN_MILLISECONDS;
     // The group must have been out of combat this long before a dead bot is revived (bot healers
     // get to resurrect first), and a cleared dungeon is kept this long for looting before teardown.
     constexpr uint32 REVIVE_CALM_MS = 10 * IN_MILLISECONDS;
@@ -176,6 +178,7 @@ namespace
         bool timerSeen = false;
         bool gridsLoaded = false;
         uint32 noProgressMs = 0;
+        uint32 standstillMs = 0;            // no boss died and the tank did not move on, fighting or not
         size_t bossesRemaining = std::numeric_limits<size_t>::max();
         float tankX = 0.0f;
         float tankY = 0.0f;
@@ -1677,6 +1680,7 @@ namespace
             run.timerSeen = true;
             run.timerMs = 0;
             run.noProgressMs = 0;
+            run.standstillMs = 0;
             run.tankX = tank->GetPositionX();
             run.tankY = tank->GetPositionY();
             run.tankZ = tank->GetPositionZ();
@@ -1684,7 +1688,8 @@ namespace
 
         run.timerMs += elapsedMs;
 
-        // Progress: a boss died, anyone is fighting, or the tank moved on.
+        // Progress: a boss died, the tank moved on, or anyone is fighting. A fight counts only for so long: with an
+        // enemy that nobody can reach or kill the bots stay in combat, and the run would last until its time limit.
         bool progressed = false;
 
         size_t open = run.bossesRemaining;
@@ -1714,9 +1719,6 @@ namespace
             if (bot->IsInCombat())
                 anyoneFighting = true;
 
-        if (anyoneFighting)
-            progressed = true;
-
         run.calmMs = anyoneFighting ? 0 : run.calmMs + elapsedMs;
 
         if (tank->GetMapId() == run.spec.mapId
@@ -1727,6 +1729,10 @@ namespace
             run.tankY = tank->GetPositionY();
             run.tankZ = tank->GetPositionZ();
         }
+
+        run.standstillMs = progressed ? 0 : run.standstillMs + elapsedMs;
+        if (anyoneFighting && run.standstillMs < FIGHT_AS_PROGRESS_MS)
+            progressed = true;
 
         run.noProgressMs = progressed ? 0 : run.noProgressMs + elapsedMs;
 
