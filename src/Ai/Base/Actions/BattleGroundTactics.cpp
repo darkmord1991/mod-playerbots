@@ -5291,6 +5291,44 @@ bool ArenaTactics::Execute(Event /*event*/)
     return true;
 }
 
+// Where bots meet in the arenas of Cataclysm, Pandaria and Legion (server script dc_arenas.cpp, battleground types
+// 41-46): melee in the middle, ranged about 9 and healers about 16 yards before it, on the way from their own start.
+// The points and the ways to them are checked on the navmesh (worlddb/Arenas/tools/ar_bots.py).
+struct ArenaMeetingPoints
+{
+    uint32 bgTypeId;
+    Position middle;
+    Position behind[2][2];  // [TeamId][0 = ranged, 1 = healer]
+};
+
+static ArenaMeetingPoints const ExpansionArenaPoints[] =
+{
+    // Tol'viron Arena (980)
+    { 41, { -10716.70f, 429.30f, 24.40f },
+      { { { -10707.79f, 429.15f, 25.10f }, { -10700.79f, 429.00f, 25.10f } },
+        { { -10725.54f, 429.48f, 25.10f }, { -10732.54f, 429.66f, 25.10f } } } },
+    // The Tiger's Peak (1134)
+    { 42, { 565.60f, 631.50f, 380.70f },
+      { { { 556.84f, 630.09f, 381.40f }, { 549.94f, 629.07f, 381.73f } },
+        { { 574.32f, 630.17f, 381.31f }, { 581.24f, 629.12f, 381.30f } } } },
+    // Black Rook Hold Arena (1504)
+    { 43, { 1419.40f, 1255.50f, 34.10f },
+      { { { 1410.71f, 1253.42f, 34.80f }, { 1403.88f, 1251.84f, 34.80f } },
+        { { 1427.67f, 1258.60f, 34.80f }, { 1434.58f, 1258.10f, 34.76f } } } },
+    // Ashamane's Fall (1552)
+    { 44, { 3542.70f, 5538.10f, 324.20f },
+      { { { 3541.55f, 5529.22f, 324.56f }, { 3541.21f, 5522.25f, 324.97f } },
+        { { 3543.57f, 5547.03f, 324.43f }, { 3544.17f, 5553.95f, 325.27f } } } },
+    // Nagrand Arena, Legion (1505)
+    { 45, { -2045.10f, 6653.10f, 11.70f },
+      { { { -2040.63f, 6645.43f, 12.50f }, { -2037.14f, 6639.37f, 12.70f } },
+        { { -2049.26f, 6660.82f, 12.30f }, { -2052.57f, 6666.99f, 12.32f } } } },
+    // Blade's Edge Arena, Legion (1672)
+    { 46, { 2788.00f, 6003.00f, -4.00f },
+      { { { 2787.72f, 6011.84f, -3.22f }, { 2785.86f, 6018.52f, -2.89f } },
+        { { 2786.80f, 5994.21f, -3.27f }, { 2788.98f, 5987.58f, -3.46f } } } }
+};
+
 bool ArenaTactics::moveToCenter(Battleground* bg)
 {
     // Sanity check
@@ -5402,6 +5440,18 @@ bool ArenaTactics::moveToCenter(Battleground* bg)
             MoveTo(bg->GetMapId(), 764.65f + frand(-2, +2), -283.85f + frand(-2, +2), 28.28f, false, true);
             break;
         default:
+            for (ArenaMeetingPoints const& points : ExpansionArenaPoints)
+            {
+                if (points.bgTypeId != uint32(bg->GetBgTypeID()))
+                    continue;
+
+                uint8 const side = bot->GetBgTeamId() == TEAM_ALLIANCE ? TEAM_ALLIANCE : TEAM_HORDE;
+                Position const& spot =
+                    Preference == 6 ? points.middle : points.behind[side][Preference == 3 ? 1 : 0];
+                MoveTo(bg->GetMapId(), spot.GetPositionX() + frand(-1, +1), spot.GetPositionY() + frand(-1, +1),
+                       spot.GetPositionZ(), false, true);
+                break;
+            }
             break;
     }
 
