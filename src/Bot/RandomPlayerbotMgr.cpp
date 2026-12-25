@@ -1443,8 +1443,12 @@ void RandomPlayerbotMgr::CheckBgQueue()
         }
     }
 
-    // If enabled, wait for all bots to have logged in before queueing for Arena's / BG's
-    if (sPlayerbotAIConfig.RandomBotAutoJoinBG && playerBots.size() >= GetMaxAllowedBotCount())
+    // If enabled, wait for the bots to have logged in before queueing for Arena's / BG's.
+    // DarkChaos: 99% is enough. Waiting for every single one stopped all auto-joined BGs for good as soon as
+    // a few bots could not be replaced.
+    constexpr uint32 autoJoinOnlinePct = 99;
+    if (sPlayerbotAIConfig.RandomBotAutoJoinBG &&
+        playerBots.size() * 100 >= static_cast<size_t>(GetMaxAllowedBotCount()) * autoJoinOnlinePct)
     {
         uint32 randomBotAutoJoinArenaBracket = sPlayerbotAIConfig.RandomBotAutoJoinArenaBracket;
         uint32 randomBotAutoJoinBGRatedArena2v2Count = sPlayerbotAIConfig.RandomBotAutoJoinBGRatedArena2v2Count;
