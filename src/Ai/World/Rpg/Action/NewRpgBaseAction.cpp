@@ -1142,7 +1142,9 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
         }
         case RPG_DO_QUEST:
         {
-            std::vector<uint32> availableQuests;
+            std::vector<std::pair<float, uint32>> availableQuests;  // how far away, quest
+            uint32 nearestTurnIn = 0;
+            float turnInDistance = std::numeric_limits<float>::max();
             for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
             {
                 uint32 questId = bot->GetQuestSlotQuestId(slot);
@@ -1157,7 +1159,22 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
 
                 std::vector<POIInfo> poiInfo;
                 if (GetQuestPOIPosAndObjectiveIdx(questId, poiInfo, true))
-                    availableQuests.push_back(questId);
+                {
+                    float nearestPoint = std::numeric_limits<float>::max();
+                    for (POIInfo const& poi : poiInfo)
+                        nearestPoint = std::min(nearestPoint, bot->GetDistance2d(poi.pos.x, poi.pos.y));
+
+                    availableQuests.emplace_back(nearestPoint, questId);
+
+                    // It is handed in at the first point (DoCompletedQuest).
+                    float const distance = bot->GetDistance2d(poiInfo[0].pos.x, poiInfo[0].pos.y);
+                    if (questId != lastTurnInQuest && distance < turnInDistance &&
+                        bot->GetQuestStatus(questId) == QUEST_STATUS_COMPLETE)
+                    {
+                        nearestTurnIn = questId;
+                        turnInDistance = distance;
+                    }
+                }
                 else
                     botAI->RecordQuestStuck(questId, bot->GetQuestStatus(questId) == QUEST_STATUS_COMPLETE
                                                          ? QuestStuckReason::NoTurnInPoi
@@ -1165,7 +1182,16 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
             }
             if (availableQuests.size())
             {
-                uint32 questId = availableQuests[urand(0, availableQuests.size() - 1)];
+                // DarkChaos: finished quests come first most of the time. Chosen at random among all, they piled up
+                // (5.6 of the 20+ quests in a full log), and as OrganizeQuestLog keeps them, every new quest pushed
+                // an open one out: 28% of all quests taken were dropped again.
+                uint32 questId = SelectNearQuest(availableQuests);
+                if (nearestTurnIn && urand(1, 100) <= turnInFirstChance)
+                {
+                    questId = nearestTurnIn;
+                    lastTurnInQuest = nearestTurnIn;
+                }
+
                 Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
                 if (quest)
                 {
@@ -1216,6 +1242,26 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
         }
     }
     return false;
+}
+
+// DarkChaos: the nearest of a few quests drawn at random. A single one, drawn from all, lay 830 yd away on average, and
+// bots spent their time on the way (nearest of three: 530 yd; 2,473 bots, 2026-12-25). Never the nearest of all: a bot
+// would stay with a quest it makes no headway in, and all bots of a place would be at the same one.
+uint32 NewRpgBaseAction::SelectNearQuest(std::vector<std::pair<float, uint32>> const& quests)
+{
+    std::pair<float, uint32> const* nearest = nullptr;
+    for (uint32 draw = 0; draw < questDraws; ++draw)
+    {
+        std::pair<float, uint32> const& quest = quests[urand(0, quests.size() - 1)];
+        if (quest.second == lastNearQuest && quests.size() > 1)
+            continue;
+
+        if (!nearest || quest.first < nearest->first)
+            nearest = &quest;
+    }
+
+    lastNearQuest = nearest ? nearest->second : quests[urand(0, quests.size() - 1)].second;
+    return lastNearQuest;
 }
 
 bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)

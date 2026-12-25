@@ -99,6 +99,12 @@ protected:
     WorldPosition availableGrindPos;
     WorldPosition availableCampPos;
 
+    // The finished quest RandomChangeStatus chose last for being finished. It does not choose it twice in a row.
+    uint32 lastTurnInQuest{0};
+    // The quest SelectNearQuest chose last. It does not choose it twice in a row either, unless it drew no other.
+    uint32 lastNearQuest{0};
+    uint32 SelectNearQuest(std::vector<std::pair<float, uint32>> const& quests);
+
 protected:
     /* FOR MOVE FAR */
     const float pathFinderDis = 70.0f;
@@ -116,6 +122,10 @@ protected:
     // has moved this far, changed map or zone, or levelled up.
     const uint32 selectionFailureRetryTime = 5 * MINUTE * IN_MILLISECONDS;
     const float selectionFailureRetryDistance = 100.0f;
+    // Out of so many quests of its log, drawn at random, the bot works on the nearest.
+    const uint32 questDraws = 3;
+    // How often, in percent, a bot that turns to its quests goes to hand in a finished one.
+    const uint32 turnInFirstChance = 75;
     /* FOR QUEST GIVER */
     // Time on one giver, walking and interacting, after which it is skipped until the next IDLE.
     const uint32 questGiverGiveUpTime = 60 * IN_MILLISECONDS;
