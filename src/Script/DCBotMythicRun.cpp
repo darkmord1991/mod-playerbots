@@ -847,12 +847,14 @@ namespace
 
     // ---- Recruiting ---------------------------------------------------------------------------
 
+    // A healer without a group fights with damage strategies, so its spec decides here: the strategies are loaded
+    // anew once the bot is in the run's group, the healing ones then.
     std::optional<Role> RoleOf(Player* bot)
     {
+        if (PlayerbotAI::IsHeal(bot, true))
+            return ROLE_HEALER;
         if (PlayerbotAI::IsTank(bot))
             return ROLE_TANK;
-        if (PlayerbotAI::IsHeal(bot))
-            return ROLE_HEALER;
         if (PlayerbotAI::IsDps(bot))
             return ROLE_DAMAGE;
         return std::nullopt;
@@ -964,24 +966,30 @@ namespace
         if (urand(0, 1))
             std::swap(teams[0], teams[1]);
 
-        for (uint8 team : teams)
-        {
-            bool enough = true;
-            for (uint8 role = 0; role < ROLE_COUNT; ++role)
-                enough = enough && found[team][role].size() >= spec.roles[role];
+        std::vector<std::array<uint32, ROLE_COUNT>> splits = { spec.roles };
+        // Free healers are scarce at the highest levels, and a raid of ten also gets on with two of them.
+        if (spec.raid && spec.roles[ROLE_HEALER] == 3)
+            splits.push_back({ spec.roles[ROLE_TANK], 2, spec.roles[ROLE_DAMAGE] + 1 });
 
-            if (!enough)
-                continue;
-
-            out.clear();
-            for (uint8 role = 0; role < ROLE_COUNT; ++role)
+        for (std::array<uint32, ROLE_COUNT> const& roles : splits)
+            for (uint8 team : teams)
             {
-                std::vector<Player*>& bots = found[team][role];
-                Acore::Containers::RandomShuffle(bots);
-                out.insert(out.end(), bots.begin(), bots.begin() + spec.roles[role]);
+                bool enough = true;
+                for (uint8 role = 0; role < ROLE_COUNT; ++role)
+                    enough = enough && found[team][role].size() >= roles[role];
+
+                if (!enough)
+                    continue;
+
+                out.clear();
+                for (uint8 role = 0; role < ROLE_COUNT; ++role)
+                {
+                    std::vector<Player*>& bots = found[team][role];
+                    Acore::Containers::RandomShuffle(bots);
+                    out.insert(out.end(), bots.begin(), bots.begin() + roles[role]);
+                }
+                return true;
             }
-            return true;
-        }
 
         error = Acore::StringFormat("Not enough idle level {}-{} random bots of one faction that can enter {} ({}): "
             "Alliance {}/{}/{}, Horde {}/{}/{} tanks/healers/damage dealers, {}/{}/{} needed.", spec.minLevel,
