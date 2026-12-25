@@ -629,7 +629,7 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
             bool const useObject =
                 QuestObjectEntry(quest, objectiveIdx) != 0 || !GetObjectiveTalks(quest, objectiveIdx).empty();
             WorldPosition const* target = DCQuestSpawnIndex::FindObjectiveTargetNear(
-                questId, objectiveIdx, bot->GetMapId(), bot->GetPhaseMask(), dx, dy,
+                questId, objectiveIdx, bot->GetMapId(), DCQuestSpawnIndex::GetQuestPhaseMask(bot), dx, dy,
                 useObject ? questObjectSpawnRadius : objectiveSpawnRadius);
             if (target && (useObject || std::fabs(target->GetPositionZ() - dz) > objectiveHeightGap))
             {

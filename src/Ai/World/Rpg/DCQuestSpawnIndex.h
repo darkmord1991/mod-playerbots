@@ -45,6 +45,10 @@ bool IsSkipped(uint32 questId);
 // counts when it is in phase 1 or in a phase the bot is in. Quest phasing (the DarkChaos quest phase layer, phase
 // auras) puts copies of an NPC in other phases, which a bot outside them would walk to and never find. Phase 1
 // always counts: only a phase aura of the area takes it away, and the bot may be on its way out of that area.
+//
+// The mask to pass: the bot's own phases, and those its quests give it in other areas of the map (dc_quest_phase rules
+// with an area list). Its own mask alone hides the targets of such an area until the bot stands there.
+uint32 GetQuestPhaseMask(Player const* bot);
 
 // Spawn positions on the map of the quest's turn-ins, and of what counts for kill/object objective
 // `objectiveIdx`. Empty when there are none or the map is not indexed.

@@ -17,9 +17,11 @@
 
 #include "ConditionMgr.h"
 #include "DBCStores.h"
+#include "DCQuestPhaseElsewhere.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
 #include "ObjectMgr.h"
+#include "Player.h"
 #include "PlayerbotAIConfig.h"
 #include "QueryResult.h"
 #include "QuestDef.h"
@@ -871,6 +873,11 @@ bool DCQuestSpawnIndex::IsPlayable(uint32 questId, uint32 mapId)
 
     QuestSpawns const* quest = FindQuest(questId, mapId);
     return !quest || quest->playable;
+}
+
+uint32 DCQuestSpawnIndex::GetQuestPhaseMask(Player const* bot)
+{
+    return bot->GetPhaseMask() | DarkChaos::GetQuestPhaseElsewhere(bot);
 }
 
 std::vector<WorldPosition> DCQuestSpawnIndex::GetEnderPositions(uint32 questId, uint32 mapId, uint32 phaseMask)

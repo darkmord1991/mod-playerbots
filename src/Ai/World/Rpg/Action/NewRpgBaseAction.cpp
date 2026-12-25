@@ -752,8 +752,8 @@ bool NewRpgBaseAction::AddQuestPoi(uint32 questId, QuestPOI const& qPoi, std::ve
     // over its head and gave up after five minutes. Go to the turn-in's own spawn when one stands at the point.
     std::optional<float> spawnZ;
     if (qPoi.ObjectiveIndex == -1)
-        if (WorldPosition const* ender = DCQuestSpawnIndex::FindEnderNear(questId, bot->GetMapId(), bot->GetPhaseMask(),
-                                                                          dx, dy, turnInSpawnRadius))
+        if (WorldPosition const* ender = DCQuestSpawnIndex::FindEnderNear(
+                questId, bot->GetMapId(), DCQuestSpawnIndex::GetQuestPhaseMask(bot), dx, dy, turnInSpawnRadius))
         {
             dx = ender->GetPositionX();
             dy = ender->GetPositionY();
@@ -922,6 +922,7 @@ WorldPosition NewRpgBaseAction::SelectRandomGrindPos(Player* bot)
             inCity = true;
     }
 
+    uint32 const visiblePhases = DCQuestSpawnIndex::GetQuestPhaseMask(bot) | PHASEMASK_NORMAL;
     for (TravelMgr::GrindSpot const& spot : spots)
     {
         WorldLocation const& loc = spot.loc;
@@ -930,7 +931,7 @@ WorldPosition NewRpgBaseAction::SelectRandomGrindPos(Player* bot)
 
         // Spawns in a phase the bot is not in (a quest phase it has not reached) are not there for it. Phase 1
         // always counts: only a phase aura of the area takes it away, and the bot may be heading out of that area.
-        if (!(spot.phaseMask & (bot->GetPhaseMask() | PHASEMASK_NORMAL)))
+        if (!(spot.phaseMask & visiblePhases))
             continue;
 
         // Nothing at or beyond loRange is ever picked, so skip it before the zone lookup below.
@@ -1448,7 +1449,8 @@ bool NewRpgBaseAction::GetDCQuestSpawnPos(Quest const* quest, std::vector<POIInf
 {
     uint32 const questId = quest->GetQuestId();
     uint32 const mapId = bot->GetMapId();
-    uint32 const phaseMask = bot->GetPhaseMask();  // spawns of a quest phase the bot is not in are left out
+    // spawns of a quest phase the bot has not reached are left out
+    uint32 const phaseMask = DCQuestSpawnIndex::GetQuestPhaseMask(bot);
     auto const status = bot->getQuestStatusMap().find(questId);
     if (status == bot->getQuestStatusMap().end())
         return false;
