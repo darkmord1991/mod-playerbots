@@ -47,6 +47,7 @@
 #include "TravelMgr.h"
 #include "G3D/Vector2.h"
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -808,8 +809,19 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
             AddQuestPoi(questId, qPoi, poiInfo, otherZone);
         }
 
+        // DarkChaos: AddQuestPoi knows the height of a point where an ender stands that the bot can see. The other
+        // points are only used when no such place is known. 97 quests of our maps have no right point at all, and some
+        // enders stand somewhere else in a later quest phase: bots waited five minutes and gave a finished quest up.
+        auto const noEnder = [](POIInfo const& poi) { return !poi.z; };
+        std::vector<POIInfo> bare;
+        std::copy_if(poiInfo.begin(), poiInfo.end(), std::back_inserter(bare), noEnder);
+        std::erase_if(poiInfo, noEnder);
+
         if (poiInfo.empty() && GetDCQuestSpawnPos(quest, poiInfo, toComplete))
             return true;
+
+        if (poiInfo.empty())
+            poiInfo = std::move(bare);
 
         // A finished quest is handed in wherever its ender stands. Rejecting a turn-in in the next zone left 19,417
         // finished quests in bot logs at the 11-20 shutdown, 4,244 of them with the ender 100-1,500 yd away.
