@@ -156,6 +156,8 @@ struct NewRpgInfo
     // Where and when (getMSTime) the first of the stuckAttempts was: MoveFarTo's limit of tries.
     WorldPosition stuckFromPos;
     uint32 stuckFromMs{0};
+    // The time the bot stood next to stuckFromPos with its goal close by, a gap between two calls as 5 s at most.
+    uint32 stuckNearMs{0};
     // The time MoveFarTo waited for a lift on the way to moveFarPos, a gap between two calls as 5 s at most.
     uint32 liftWaitMs{0};
     // When MoveFarTo last ran (getMSTime): a long gap between two calls is no time stuck.

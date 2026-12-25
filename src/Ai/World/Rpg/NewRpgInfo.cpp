@@ -109,6 +109,7 @@ void NewRpgInfo::SetMoveFarTo(WorldPosition pos)
     nearestMoveFarDis = FLT_MAX;
     stuckTs = 0;
     stuckAttempts = 0;
+    stuckNearMs = 0;
     liftWaitMs = 0;
     moveFarPos = pos;
     moveFarCorridor.clear();

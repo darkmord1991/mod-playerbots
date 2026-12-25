@@ -167,11 +167,15 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
     }
     else if (!inCombat)
     {
+        bool const samePlace = WorldPosition(bot).sqDistance(info.stuckFromPos) < 10.0f * 10.0f;
         if (++info.stuckAttempts == 1)
         {
             info.stuckFromPos = WorldPosition(bot);
             info.stuckFromMs = getMSTime();
+            info.stuckNearMs = 0;
         }
+        else if (samePlace)
+            info.stuckNearMs += std::min(gap, MOVE_FAR_GAP_MS);
 
         // No meaningful progress toward dest for `stuckTime`: fall back to teleporting directly so the bot can get on
         // with its RPG objective instead of oscillating indefinitely.
@@ -180,13 +184,20 @@ bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
         // calls within 10 yd of the first, over stuckTime or more, also count.
         constexpr uint32 MOVE_FAR_TRIES = 20;
         bool const stuckByTries = info.stuckAttempts >= MOVE_FAR_TRIES &&
-                                  GetMSTimeDiffToNow(info.stuckFromMs) >= stuckTime &&
-                                  WorldPosition(bot).sqDistance(info.stuckFromPos) < 10.0f * 10.0f;
-        if (stuckByTime || stuckByTries)
+                                  GetMSTimeDiffToNow(info.stuckFromMs) >= stuckTime && samePlace;
+        // A bot that stands still right under, over or next to its goal has walked as far as the ground goes: the goal
+        // is on a rock, in a flooded room or on a ledge without a way up. It needs no long wait to know that.
+        constexpr float NEAR_GOAL_DISTANCE = 60.0f;
+        constexpr uint32 NEAR_GOAL_STUCK_MS = 25 * IN_MILLISECONDS;
+        bool const stuckNearGoal = info.stuckAttempts >= 5 && samePlace && info.stuckNearMs >= NEAR_GOAL_STUCK_MS &&
+                                   bot->GetExactDist2d(dest.GetPositionX(), dest.GetPositionY()) <= NEAR_GOAL_DISTANCE;
+        if (stuckByTime || stuckByTries || stuckNearGoal)
         {
             info.stuckTs = getMSTime();
             info.stuckAttempts = 0;
-            return TeleportStuckBot(dest, stuckByTime ? "stuck when moving far" : "stuck when moving far (tries)");
+            return TeleportStuckBot(dest, stuckNearGoal ? "stuck close to its goal"
+                                          : stuckByTime ? "stuck when moving far"
+                                                        : "stuck when moving far (tries)");
         }
     }
     return MoveTo2(dest);
