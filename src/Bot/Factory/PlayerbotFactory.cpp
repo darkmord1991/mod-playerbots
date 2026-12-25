@@ -1945,6 +1945,13 @@ void PlayerbotFactory::ClearSpells()
     {
         bot->removeSpell(*i, SPEC_MASK_ALL, false);
     }
+
+    // DarkChaos: the core keeps the ranks of a talent's spell (Living Bomb, Haunt, Mortal Strike, ...) with an empty
+    // spec mask, and LearnTalent() gives all of them back. A bot re-rolled to a lower level then cast ranks far above
+    // it: Living Bomb rank 159 at level 71. The trainer ranks for the new level are learned again afterwards.
+    for (auto& [spellId, spell] : bot->GetSpellMap())
+        if (!spell->specMask && spell->State != PLAYERSPELL_TEMPORARY)
+            spell->State = PLAYERSPELL_REMOVED;
 }
 
 void PlayerbotFactory::ResetQuests()
