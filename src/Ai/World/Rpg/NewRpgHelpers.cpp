@@ -229,6 +229,10 @@ uint32 GetHighestKillTargetLevel(Quest const* quest, FactionTemplateEntry const*
         if (!targetFaction || (playerFaction && targetFaction->IsFriendlyTo(*playerFaction)))
             continue;
 
+        // So is one on a neutral NPC with a gossip menu or quests, for example the tauren of Highmountain.
+        if (target->npcflag && playerFaction && !targetFaction->IsHostileTo(*playerFaction))
+            continue;
+
         highest = target->minlevel;
     }
     return highest;
