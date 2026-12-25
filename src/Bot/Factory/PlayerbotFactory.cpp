@@ -199,8 +199,8 @@ bool HasCreatureSpawnRow(uint32 entry)
 // profession skill a player of this level can have trained.
 constexpr uint32 GRAND_MASTER_SKILL_CAP = 450;
 // {first level, skill cap}
-constexpr std::array<std::pair<uint32, uint32>, 7> PROFESSION_RANK_CAPS{
-    {{220, 975}, {200, 900}, {180, 825}, {160, 750}, {140, 675}, {120, 600}, {100, 525}}};
+constexpr std::array<std::pair<uint32, uint32>, 8> PROFESSION_RANK_CAPS{
+    {{230, 1050}, {220, 975}, {200, 900}, {180, 825}, {160, 750}, {140, 675}, {120, 600}, {100, 525}}};
 
 uint32 GetProfessionRankCap(uint32 level)
 {
