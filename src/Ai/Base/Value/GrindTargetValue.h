@@ -12,6 +12,7 @@
 
 #include <algorithm>
 
+class Creature;
 class PlayerbotAI;
 class Unit;
 
@@ -32,6 +33,15 @@ private:
     uint32 GetTargetingPlayerCount(Unit* unit);
     Unit* FindTargetForGrinding(uint32 assistCount);
     bool needForQuest(Unit* target);
+
+    // DarkChaos: what the items of the bot's open quests are used on (DCQuestTalk).
+    enum class ItemTarget
+    {
+        None,
+        Alive,  // the creature has to live: killing it takes the credit away
+        Dead    // its body is needed
+    };
+    ItemTarget GetItemTarget(Creature* creature);
 };
 
 #endif

@@ -67,6 +67,9 @@ struct NewRpgInfo
         uint32 triggerId{0};
         // Last time the bot reported standing in one of the quest's area triggers.
         uint32 triggerReportedAt{0};
+        // At the point of an object or talk objective the bot looks for its next object or creature at most this often.
+        static constexpr uint32 searchGap = 2 * IN_MILLISECONDS;
+
         // Object objectives (a click on a goober): the object the bot is walking to and since when, the last search
         // for one, one it could not reach, and the objectives (one bit each) whose objects gave it no credit.
         ObjectGuid questObject{};
@@ -87,7 +90,9 @@ struct NewRpgInfo
         ObjectGuid questTalker{};
         uint32 questTalkerSince{0};
         uint32 questTalkerApproachedAt{0};  // the last step towards it
+        bool questTalkerIsPrey{false};      // it is dead, or the bot could fight it: an item is to be used on it first
         uint32 questTalkSearchedAt{0};
+        bool questTalkTakesItem{false};  // the bot is at the point of an objective that asks for its item's use
         std::vector<ObjectGuid> questTalkedTo{};
         uint32 questTalkRestartedAt{0};  // when questTalkedTo was last emptied because nobody else was left
         uint8 questTalkFailures{0};
@@ -97,6 +102,27 @@ struct NewRpgInfo
         uint32 questTalkWait{0};
         int32 questTalkIdx{0};
         uint16 questTalkCountBefore{0};
+
+        // The bot is about to use an item on a creature it would else kill, or on a body it would else leave for the
+        // next fight: it starts no fight until then, or until this long after its last step.
+        bool IsSparingPrey() const
+        {
+            constexpr uint32 patience = 5 * IN_MILLISECONDS;
+            uint32 const since = questTalkedAt ? questTalkedAt : questTalker.IsEmpty() ? 0 : questTalkerApproachedAt;
+            return questTalkerIsPrey && since && GetMSTimeDiffToNow(since) < patience;
+        }
+
+        // The next look for a creature to use the item on goes before the next fight: among many enemies the bot would
+        // else never come to it, and a body does not lie there for long. Not for ever, should the look not take place.
+        bool IsPreySearchDue() const
+        {
+            constexpr uint32 limit = 60 * IN_MILLISECONDS;
+            if (!questTalkTakesItem || !questTalker.IsEmpty())
+                return false;
+
+            uint32 const since = GetMSTimeDiffToNow(questTalkSearchedAt);
+            return since >= searchGap && since < limit;
+        }
     };
     // RPG_TRAVEL_FLIGHT
     struct TravelFlight

@@ -12,6 +12,11 @@ float NewRpgQuestGiverMultiplier::GetValue(Action* action)
     if (!action || action->getName() != "attack anything")
         return 1.0f;
 
+    // DarkChaos: a quest's item that goes on an enemy or on a body is used before the next fight.
+    if (auto const* quest = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data);
+        quest && (quest->IsSparingPrey() || quest->IsPreySearchDue()))
+        return 0.0f;
+
     switch (botAI->rpgInfo.GetStatus())
     {
         case RPG_GO_GRIND:

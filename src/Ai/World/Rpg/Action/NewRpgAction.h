@@ -139,6 +139,9 @@ protected:
     bool HasQuestTalkCredit(uint32 questId, int32 objectiveIdx, uint16 countBefore);
     bool AwaitQuestTalkCredit(NewRpgInfo::DoQuest& data);
     bool IsQuestTalker(Creature* creature, std::vector<DCQuestTalk::Talk> const& talks);
+    // How close to the creature the bot has to be, and its next step there.
+    float GetQuestTalkDistance(Creature* talker, std::vector<DCQuestTalk::Talk> const& talks);
+    void MoveToQuestTalker(Creature* talker, float distance);
     Creature* FindQuestTalker(NewRpgInfo::DoQuest& data, std::vector<DCQuestTalk::Talk> const& talks);
 
     // DarkChaos: an objective nothing on the map stands for is credited at its map point after a while
@@ -161,7 +164,7 @@ protected:
     // Object objectives: the bot looks for a usable object this close to itself once it is this close to its
     // point, at most this often, and leaves an object it has not reached in questObjectReachTime.
     const float questObjectSearchRadius = 40.0f;
-    const uint32 questObjectSearchGap = 2 * IN_MILLISECONDS;
+    const uint32 questObjectSearchGap = NewRpgInfo::DoQuest::searchGap;
     const uint32 questObjectReachTime = 30 * IN_MILLISECONDS;
     // Two calls further apart than this had a fight, a rest or another action between them.
     const uint32 questObjectPause = 5 * IN_MILLISECONDS;
@@ -177,6 +180,10 @@ protected:
     const uint32 questTalkRestartGap = 30 * IN_MILLISECONDS;
     // The longest talk of a quest has nine menus before the one with the answer.
     const uint32 questTalkMenuDepth = 10;
+    // An item that reaches at least DCQuestTalk::ITEM_FAR_RANGE is used on a creature that would fight back, from its
+    // range less the margin and at most from the last distance: about where the creature starts to notice the bot.
+    const float questItemRangeMargin = 3.0f;
+    const float questItemMaxDistance = 25.0f;
     // How long a bot waits at a quest giver for the quest before giving up on it.
     const uint32 pickUpStayTime = 30 * IN_MILLISECONDS;
 };

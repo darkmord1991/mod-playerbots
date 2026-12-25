@@ -69,6 +69,20 @@ bool TakesItem(std::vector<DCQuestTalk::Talk> const& talks, uint32 entry)
     return std::any_of(talks.begin(), talks.end(), [entry](DCQuestTalk::Talk const& talk)
                        { return talk.way == DCQuestTalk::Way::Item && talk.creature == entry; });
 }
+
+// True when the talk is one with this creature as it is now: some items work on a dead creature only.
+bool IsWith(DCQuestTalk::Talk const& talk, Creature const* creature)
+{
+    return talk.creature == creature->GetEntry() && talk.onDead != creature->IsAlive();
+}
+
+// The use of an item on this creature as it is now, null when there is none.
+DCQuestTalk::Talk const* FindItemUse(std::vector<DCQuestTalk::Talk> const& talks, Creature const* creature)
+{
+    auto const use = std::find_if(talks.begin(), talks.end(), [creature](DCQuestTalk::Talk const& talk)
+                                  { return talk.way == DCQuestTalk::Way::Item && IsWith(talk, creature); });
+    return use != talks.end() ? &*use : nullptr;
+}
 }  // namespace
 
 std::vector<DCQuestTalk::Talk> NewRpgDoQuestAction::GetObjectiveTalks(Quest const* quest, int32 objectiveIdx)
@@ -123,10 +137,13 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
     int32 const objectiveIdx = data.objectiveIdx;
     Quest const* quest = sObjectMgr->GetQuestTemplate(data.questId);
     std::vector<DCQuestTalk::Talk> const talks = GetObjectiveTalks(quest, objectiveIdx);
+    data.questTalkTakesItem = false;
     if (talks.empty() || (data.questTalkNoCredit & (1u << objectiveIdx)) || !bot->IsAlive() || bot->IsInCombat() ||
         bot->GetDistance(data.pos) > questObjectSearchRadius)
         return false;
 
+    data.questTalkTakesItem = std::any_of(talks.begin(), talks.end(), [](DCQuestTalk::Talk const& talk)
+                                          { return talk.way == DCQuestTalk::Way::Item; });
     Creature* talker = data.questTalker ? botAI->GetCreature(data.questTalker) : nullptr;
     if (!talker || !IsQuestTalker(talker, talks))
     {
@@ -142,9 +159,12 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
         data.questTalker = talker->GetGUID();
         data.questTalkerSince = getMSTime();
         data.questTalkerApproachedAt = data.questTalkerSince;
+        data.questTalkerIsPrey = !talker->IsAlive() || bot->IsValidAttackTarget(talker);
     }
 
-    if (!talker->IsWithinDistInMap(bot, INTERACTION_DISTANCE))
+    float const distance = GetQuestTalkDistance(talker, talks);
+    if (!talker->IsWithinDistInMap(bot, distance) ||
+        (distance > INTERACTION_DISTANCE && !bot->IsWithinLOSInMap(talker)))
     {
         // A fight or a rest on the way is no time spent walking to the creature.
         uint32 const now = getMSTime();
@@ -161,7 +181,7 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
             return false;
         }
 
-        MoveWorldObjectTo(data.questTalker, questObjectApproachDistance);
+        MoveToQuestTalker(talker, distance);
         return true;
     }
 
@@ -174,7 +194,7 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
         return false;
 
     // An item is used standing and on foot, and not before its cooldown is over: the bot goes on with its other work
-    // until then.
+    // until then, or waits a moment beside a creature it would else kill.
     if (TakesItem(talks, talker->GetEntry()) && (bot->isMoving() || bot->IsMounted()))
     {
         if (bot->isMoving())
@@ -189,19 +209,19 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
 
     for (DCQuestTalk::Talk const& talk : talks)
     {
-        if (talk.way != DCQuestTalk::Way::Item || talk.creature != talker->GetEntry())
+        if (talk.way != DCQuestTalk::Way::Item || !IsWith(talk, talker))
             continue;
 
         Item* item = FindQuestItem(quest, talk.spellId);
         if (item && bot->GetSpellHistory()->HasCooldown(talk.spellId, item->GetEntry()))
-            return false;
+            return data.IsSparingPrey();
     }
 
     std::vector<DCQuestTalk::Talk> ways;
     uint32 wait = questObjectCreditWait;
     for (DCQuestTalk::Talk const& talk : talks)
     {
-        if (talk.creature != talker->GetEntry() ||
+        if (!IsWith(talk, talker) ||
             (talk.onlyOnMap >= 0 && static_cast<uint32>(talk.onlyOnMap) != bot->GetMapId()))
             continue;
 
@@ -397,17 +417,61 @@ bool NewRpgDoQuestAction::AwaitQuestTalkCredit(NewRpgInfo::DoQuest& data)
 
 bool NewRpgDoQuestAction::IsQuestTalker(Creature* creature, std::vector<DCQuestTalk::Talk> const& talks)
 {
-    if (!creature->IsAlive() || !creature->IsInWorld() || !bot->CanSeeOrDetect(creature) ||
-        creature->GetCharmerGUID() || creature->IsInCombat())
+    if (!creature->IsInWorld() || !bot->CanSeeOrDetect(creature) || creature->GetCharmerGUID() ||
+        creature->IsInCombat())
         return false;
 
-    // An item works on markers nobody can select too. One that would fight back is left to the grind strategy.
     if (TakesItem(talks, creature->GetEntry()))
-        return creature->GetReactionTo(bot) > REP_HOSTILE || !bot->IsValidAttackTarget(creature) ||
-               creature->GetCreatureType() == CREATURE_TYPE_NOT_SPECIFIED;
+    {
+        DCQuestTalk::Talk const* use = FindItemUse(talks, creature);
+        if (!use)
+            return false;
+
+        // An item works on markers nobody can select too.
+        if (use->onDead || creature->GetReactionTo(bot) > REP_HOSTILE || !bot->IsValidAttackTarget(creature) ||
+            creature->GetCreatureType() == CREATURE_TYPE_NOT_SPECIFIED)
+            return true;
+
+        // One that would fight back needs an item that reaches it from a distance; else, and when it is an elite, it is
+        // left to the grind strategy.
+        return use->range >= DCQuestTalk::ITEM_FAR_RANGE && !creature->isElite() && !creature->IsInEvadeMode();
+    }
 
     // The checks of Player::GetNPCIfCanInteractWith a walk to the creature does not change.
-    return creature->GetReactionTo(bot) > REP_UNFRIENDLY && !creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
+    return creature->IsAlive() && creature->GetReactionTo(bot) > REP_UNFRIENDLY &&
+           !creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
+}
+
+float NewRpgDoQuestAction::GetQuestTalkDistance(Creature* talker, std::vector<DCQuestTalk::Talk> const& talks)
+{
+    DCQuestTalk::Talk const* use = FindItemUse(talks, talker);
+    if (!use || use->range <= 0.0f)
+        return INTERACTION_DISTANCE;
+
+    if (use->range >= DCQuestTalk::ITEM_FAR_RANGE && talker->IsAlive() && bot->IsValidAttackTarget(talker))
+        return std::min(use->range - questItemRangeMargin, questItemMaxDistance);
+
+    return std::clamp(use->range - 1.0f, 1.0f, INTERACTION_DISTANCE);
+}
+
+void NewRpgDoQuestAction::MoveToQuestTalker(Creature* talker, float distance)
+{
+    // Close by, or behind something: up to the creature.
+    if (distance <= INTERACTION_DISTANCE || talker->IsWithinDistInMap(bot, distance))
+    {
+        MoveWorldObjectTo(talker->GetGUID(), questObjectApproachDistance);
+        return;
+    }
+
+    // Straight towards the creature, but not closer than the item asks for.
+    if (IsWaitingForLastMove(MovementPriority::MOVEMENT_NORMAL))
+        return;
+
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    talker->GetNearPoint(bot, x, y, z, bot->GetObjectSize(), distance - questItemRangeMargin, talker->GetAngle(bot));
+    MoveTo(talker->GetMapId(), x, y, z, false, false, false, true);
 }
 
 Creature* NewRpgDoQuestAction::FindQuestTalker(NewRpgInfo::DoQuest& data,

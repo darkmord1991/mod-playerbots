@@ -5,6 +5,8 @@
  */
 
 #include "GrindTargetValue.h"
+#include "DCQuestSpawnIndex.h"
+#include "DCQuestTalk.h"
 #include "NewRpgInfo.h"
 #include "Playerbots.h"
 #include "ReputationMgr.h"
@@ -122,6 +124,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
                 if (CreatureTemplate->rank > CREATURE_ELITE_NORMAL && !AI_VALUE(bool, "can fight elite"))
                     continue;
 
+        // DarkChaos: the item of an open quest is to be used on it while it lives, and no other quest wants it dead.
+        if (unit->IsCreature() && GetItemTarget(unit->ToCreature()) == ItemTarget::Alive && !isNeededForQuest(unit))
+            continue;
+
         if (!bot->IsWithinLOSInMap(unit))
         {
             continue;
@@ -170,8 +176,54 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
     return result;
 }
 
+GrindTargetValue::ItemTarget GrindTargetValue::GetItemTarget(Creature* creature)
+{
+    std::vector<DCQuestTalk::ItemUse> const& uses = DCQuestTalk::GetItemUses(creature->GetEntry());
+    if (uses.empty())
+        return ItemTarget::None;
+
+    ItemTarget target = ItemTarget::None;
+    QuestStatusMap const& questMap = bot->getQuestStatusMap();
+    for (DCQuestTalk::ItemUse const& use : uses)
+    {
+        auto const status = questMap.find(use.questId);
+        if (status == questMap.end() || status->second.Status != QUEST_STATUS_INCOMPLETE ||
+            botAI->lowPriorityQuest.count(use.questId))
+            continue;
+
+        Quest const* quest = sObjectMgr->GetQuestTemplate(use.questId);
+        if (!quest || !bot->HasItemCount(use.itemId))
+            continue;
+
+        bool const done = use.objectiveIdx == DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX
+                              ? status->second.Explored
+                              : status->second.CreatureOrGOCount[use.objectiveIdx] >=
+                                    quest->RequiredNpcOrGoCount[use.objectiveIdx];
+        if (done)
+            continue;
+
+        if (use.onDead)
+        {
+            target = ItemTarget::Dead;
+            continue;
+        }
+
+        // An enemy the bot does not use the item on (NewRpgDoQuestAction::IsQuestTalker) is one like any other.
+        if (creature->GetReactionTo(bot) <= REP_HOSTILE &&
+            (use.range < DCQuestTalk::ITEM_FAR_RANGE || creature->isElite()))
+            continue;
+
+        return ItemTarget::Alive;
+    }
+
+    return target;
+}
+
 bool GrindTargetValue::needForQuest(Unit* target)
 {
+    if (target->IsCreature() && GetItemTarget(target->ToCreature()) == ItemTarget::Dead)
+        return true;
+
     CreatureTemplate const* proto = target->IsCreature() ? target->ToCreature()->GetCreatureTemplate() : nullptr;
     auto const givesCredit = [&](uint32 credit)
     {
