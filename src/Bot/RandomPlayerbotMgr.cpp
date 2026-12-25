@@ -2678,7 +2678,7 @@ void RandomPlayerbotMgr::IncreaseLevel(Player* bot)
 
     PerfMonitorOperation* pmo = sPerfMonitor.start(PERF_MON_RNDBOT, "IncreaseLevel");
     uint32 lastLevel = GetValue(bot, "level");
-    uint8 level = bot->GetLevel() + 1;
+    uint32 level = bot->GetLevel() + 1;
     if (level > maxLevel)
     {
         level = maxLevel;
@@ -3877,7 +3877,8 @@ void RandomPlayerbotMgr::PrintStats()
     uint32_t step = std::max(1, static_cast<int>((maxBotLevel + 4) / 8));
     uint32_t from = 1;
 
-    for (uint8 i = 1; i <= maxBotLevel; ++i)
+    // uint32: with a bot of level 255 online a uint8 counter never gets past the last level
+    for (uint32 i = 1; i <= maxBotLevel; ++i)
     {
         currentAlliance += alliance[i];
         currentHorde += horde[i];
