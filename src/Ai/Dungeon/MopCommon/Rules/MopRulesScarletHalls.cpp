@@ -20,6 +20,9 @@ enum ScarletHallsIds : uint32
     NPC_HOUNDMASTER_BRAUN = 59303,
     SPELL_PIERCING_THROW = 114004,
 
+    // The cannons on the way to Harlan
+    NPC_SCARLET_CANNONEER = 59293,
+
     // Armsmaster Harlan
     NPC_ARMSMASTER_HARLAN = 58632,
     NPC_SCARLET_DEFENDER = 58998,
@@ -64,6 +67,8 @@ constexpr LooseGroupRule LOOSE_GROUPS[] = {
 };
 
 constexpr PriorityAddRule PRIORITY_ADDS[] = {
+    // Three cannons in a row fire at everybody within 30 yd (113719). Only their cannoneers can be killed.
+    {0, 0, {NPC_SCARLET_CANNONEER}, ROLE_DPS, 1, false, false, false, false, 32.0f},
     // While he whirls nobody can stand next to him: beat the Defenders he called.
     {NPC_ARMSMASTER_HARLAN, SPELL_BLADES_OF_LIGHT, {NPC_SCARLET_DEFENDER}, ROLE_TANK | ROLE_DPS},
 };

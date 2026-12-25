@@ -17,9 +17,8 @@
 // SpellRadius.dbc.
 //
 // Left to the generic AI on purpose:
-// - Striker Ga'dok's Strafing Run and Acid Bomb (116298, 115457), the fire bombs on the stairs (106875) and Raigonn's
-//   Engulfing Winds (107278): NOT_SELECTABLE creatures whose aura triggers a damage spell of 5 yd every second, so
-//   AvoidAoeAction leaves them.
+// - Striker Ga'dok's Strafing Run and Acid Bomb (116298, 115457) and Raigonn's Engulfing Winds (107278): NOT_SELECTABLE
+//   creatures whose aura triggers a damage spell of 5 yd every second, so AvoidAoeAction leaves them.
 // - Raigonn's Battering Headbutt (60 yd) and Stomp (100 yd): nobody gets out.
 // - The cannons (59819) in Raigonn's courtyard: the gunners shoot the Weak Spot for 8 % every 10 s as long as nobody
 //   rides on it (ShootAtWeakSpot), so a bot up there would only stop them.
@@ -34,6 +33,10 @@ enum GateOfTheSettingSunIds : uint32
     NPC_STABLE_MUNITION = 56917,
     SPELL_STABLE_MUNITION = 109987,   // on it until it is set off
     SPELL_SABOTAGE = 107268,          // 5 s on a player
+
+    // The stairs to Commander Ri'mok
+    NPC_BOMB_STALKER = 56709,
+    SPELL_FIRE_BOMB = 106875,  // 10 s on it, 106874 hits within 5 yd every second
 
     // Commander Ri'mok
     NPC_RIMOK = 56636,
@@ -52,6 +55,9 @@ enum GateOfTheSettingSunIds : uint32
 };
 
 constexpr HazardRule HAZARDS[] = {
+    // The bombs also fall between the fights, when AvoidAoeAction does not run: a group that waited there for a
+    // resurrection burnt again and again.
+    {NPC_BOMB_STALKER, 6.5f, SPELL_FIRE_BOMB},
     // Each pool gives the mantid within 6 yd 10 % more damage per stack, up to five (107091). The tank goes far enough
     // away that Ri'mok, who follows, leaves them too; he makes no new pool while he walks.
     {NPC_VISCOUS_FLUID, 12.0f, SPELL_VISCOUS_FLUID, false, ROLE_TANK},

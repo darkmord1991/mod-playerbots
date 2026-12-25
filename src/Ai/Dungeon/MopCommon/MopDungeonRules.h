@@ -121,7 +121,8 @@ struct LooseGroupRule
 // order of the row. Adds out of sight do not count, but a bot that attacks one already goes after it; with needsSight
 // it drops that one as well (a shut door). onlyInCombat: only adds that are in the fight already, not those of the next
 // pack. sameTarget: all bots hit the same one, the add with the least health; otherwise each takes the nearest.
-// offTankOnly: not the tank whom bossEntry attacks; he would pull the boss along.
+// offTankOnly: not the tank whom bossEntry attacks; he would pull the boss along. range: only adds this near, for those
+// that stand between packs not pulled yet.
 struct PriorityAddRule
 {
     uint32 bossEntry;
@@ -133,6 +134,7 @@ struct PriorityAddRule
     bool needsSight = false;
     bool sameTarget = false;
     bool offTankOnly = false;
+    float range = 60.0f;
 };
 
 // Nobody of these roles hits the unit while it carries aura (reflection, a shield that heals it, a punished stance).

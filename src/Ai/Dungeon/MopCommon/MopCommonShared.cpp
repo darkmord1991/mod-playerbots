@@ -733,7 +733,7 @@ ObjectGuid FindPriorityAddGuid(Player* bot)
 
             Creature* best = nullptr;
             for (Creature* add : creatures)
-                if (add->GetEntry() == entry && bot->IsWithinDist(add, ADD_SCAN, false) &&
+                if (add->GetEntry() == entry && bot->IsWithinDist(add, rule.range, false) &&
                     (!best || IsBetterAdd(bot, add, best, rule)) && IsPriorityAdd(bot, add, rule))
                     best = add;
 

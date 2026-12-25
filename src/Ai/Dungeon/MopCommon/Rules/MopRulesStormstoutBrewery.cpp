@@ -86,9 +86,9 @@ constexpr SpreadRule SPREADS[] = {
 constexpr PriorityAddRule PRIORITY_ADDS[] = {
     // A Hopper lights its fuse 3-5 s after it joins the fight.
     {NPC_HOPTALLUS, 0, {NPC_EXPLOSIVE_HOPPER}},
-    // The shields float 8 yd above Yan-Zhu and 3 yd above an alemental: out of reach for melee.
-    {NPC_YAN_ZHU, SPELL_BUBBLE_SHIELD_YAN_ZHU, {NPC_BUBBLE_SHIELD}, ROLE_RANGED_DPS},
-    {NPC_BUBBLING_ALEMENTAL, SPELL_BUBBLE_SHIELD_ALEMENTAL, {NPC_BUBBLE_SHIELD}, ROLE_RANGED_DPS},
+    // The shields float 3 yd up and have 4.5 yd of combat reach, so melee gets at them as well. One hit pops a shield.
+    {NPC_YAN_ZHU, SPELL_BUBBLE_SHIELD_YAN_ZHU, {NPC_BUBBLE_SHIELD}},
+    {NPC_BUBBLING_ALEMENTAL, SPELL_BUBBLE_SHIELD_ALEMENTAL, {NPC_BUBBLE_SHIELD}},
 };
 
 constexpr UseRule USES[] = {

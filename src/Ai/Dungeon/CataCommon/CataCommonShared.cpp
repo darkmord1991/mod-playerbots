@@ -35,11 +35,13 @@ enum CataNpcIds : uint32
     NPC_LAVA_FISSURE = 43242,
 
     // Lost City of the Tol'vir
+    NPC_HEAVENS_FURY = 43801,
     NPC_SIAMAT = 44819,
     NPC_TOLVIR_LAND_MINE = 44840,
     NPC_SERVANT_OF_SIAMAT_1 = 45259,
     NPC_SERVANT_OF_SIAMAT_2 = 45268,
     NPC_SERVANT_OF_SIAMAT_3 = 45269,
+    NPC_BLAZE_OF_THE_HEAVENS_FLAME = 48907,
 
     // Grim Batol
     NPC_DRAHGA_SHADOWBURNER = 40319,
@@ -69,10 +71,13 @@ constexpr float ADD_SCAN = 60.0f;
 
 // Gravity Well: pull 79332 and damage 79249 hit in 10 yd. Lava Fissure: eruption 80800 hits in 5 yd. Land Mine:
 // a player in 2 yd sets it off (83112). Invoked Flaming Spirit: its Supernova (75238) hits in 10 yd.
+// Barim: Heaven's Fury (81942) hits in 4 yd, each flame of the phoenix' trail (91196) in 3 yd until Repentance ends it.
 constexpr HazardRule HAZARDS[] = {
     {MAP_THE_STONECORE, NPC_GRAVITY_WELL, 12.0f, false},
     {MAP_THE_STONECORE, NPC_LAVA_FISSURE, 6.5f, false},
     {MAP_LOST_CITY_OF_THE_TOLVIR, NPC_TOLVIR_LAND_MINE, 4.5f, false},
+    {MAP_LOST_CITY_OF_THE_TOLVIR, NPC_HEAVENS_FURY, 5.5f, false},
+    {MAP_LOST_CITY_OF_THE_TOLVIR, NPC_BLAZE_OF_THE_HEAVENS_FLAME, 5.0f, false},
     {MAP_GRIM_BATOL, NPC_INVOKED_FLAMING_SPIRIT, 12.0f, true},
 };
 
