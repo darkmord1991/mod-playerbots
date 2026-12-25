@@ -564,7 +564,15 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         int32 currentObjective = data.objectiveIdx;
         // check if the objective has completed
         Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-        QuestStatusData const& q_status = bot->getQuestStatusMap().at(questId);
+        QuestStatusMap const& statusMap = bot->getQuestStatusMap();
+        auto const status = statusMap.find(questId);
+        if (!quest || status == statusMap.end())
+        {
+            botAI->rpgInfo.ChangeToIdle();
+            return true;
+        }
+
+        QuestStatusData const& q_status = status->second;
         bool completed = true;
         if (currentObjective < QUEST_OBJECTIVES_COUNT)
         {
@@ -689,7 +697,15 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         int32 currentObjective = data.objectiveIdx;
         // check if the objective has progression
         Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-        QuestStatusData const& q_status = bot->getQuestStatusMap().at(questId);
+        QuestStatusMap const& statusMap = bot->getQuestStatusMap();
+        auto const status = statusMap.find(questId);
+        if (!quest || status == statusMap.end())
+        {
+            botAI->rpgInfo.ChangeToIdle();
+            return true;
+        }
+
+        QuestStatusData const& q_status = status->second;
         if (currentObjective < QUEST_OBJECTIVES_COUNT)
         {
             if (q_status.CreatureOrGOCount[currentObjective] != 0 && quest->RequiredNpcOrGoCount[currentObjective])

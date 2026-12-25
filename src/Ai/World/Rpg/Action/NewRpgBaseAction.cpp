@@ -783,7 +783,13 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
     if (!poiVector)
         return GetDCQuestSpawnPos(quest, poiInfo, toComplete);
 
-    QuestStatusData const& q_status = bot->getQuestStatusMap().at(questId);
+    // DarkChaos: a quest can stand in a log slot without a status (at() threw and stopped the server, 2026-12-25).
+    QuestStatusMap const& statusMap = bot->getQuestStatusMap();
+    auto const status = statusMap.find(questId);
+    if (status == statusMap.end())
+        return false;
+
+    QuestStatusData const& q_status = status->second;
 
     // DarkChaos: points in another zone, kept for when the bot's own zone and the spawn index have none.
     std::vector<POIInfo> otherZone;
