@@ -494,14 +494,28 @@ bool NewRpgWanderNpcAction::Execute(Event /*event*/)
 
 namespace
 {
-// The object a kill/object objective asks the player to use (RequiredNpcOrGo < 0), 0 for any other objective.
-uint32 QuestObjectEntry(Quest const* quest, int32 objectiveIdx)
+// The objects to use for a kill/object objective: the one it asks for (RequiredNpcOrGo < 0), or those whose use gives
+// the kill credit it asks for. Empty when there is none.
+std::vector<uint32> QuestObjectEntries(Quest const* quest, int32 objectiveIdx)
 {
     if (!quest || objectiveIdx < 0 || objectiveIdx >= QUEST_OBJECTIVES_COUNT)
-        return 0;
+        return {};
 
     int32 const target = quest->RequiredNpcOrGo[objectiveIdx];
-    return target < 0 ? static_cast<uint32>(-target) : 0;
+    if (target < 0)
+        return {static_cast<uint32>(-target)};
+
+    return target ? DCQuestTalk::GetCreditObjects(static_cast<uint32>(target)) : std::vector<uint32>{};
+}
+
+// How close to go for a kill credit a creature gives to whoever walks up to it, 0 for any other objective.
+float WalkUpReach(Quest const* quest, int32 objectiveIdx)
+{
+    if (!quest || objectiveIdx < 0 || objectiveIdx >= QUEST_OBJECTIVES_COUNT)
+        return 0.0f;
+
+    int32 const target = quest->RequiredNpcOrGo[objectiveIdx];
+    return target > 0 ? DCQuestTalk::GetWalkUpReach(static_cast<uint32>(target)) : 0.0f;
 }
 
 // The item's on-use spell, 0 when it has none.
@@ -627,7 +641,8 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         {
             Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
             bool const useObject =
-                QuestObjectEntry(quest, objectiveIdx) != 0 || !GetObjectiveTalks(quest, objectiveIdx).empty();
+                !QuestObjectEntries(quest, objectiveIdx).empty() ||
+                !GetObjectiveTalks(quest, objectiveIdx).empty() || WalkUpReach(quest, objectiveIdx) > 0.0f;
             WorldPosition const* target = DCQuestSpawnIndex::FindObjectiveTargetNear(
                 questId, objectiveIdx, bot->GetMapId(), DCQuestSpawnIndex::GetQuestPhaseMask(bot), dx, dy,
                 useObject ? questObjectSpawnRadius : objectiveSpawnRadius);
@@ -757,6 +772,17 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
     if (data.poiWanderAt && GetMSTimeDiffToNow(data.poiWanderAt) < data.poiWanderPause)
         return false;
 
+    // DarkChaos: a creature that gives the credit for walking up to it may do so only within a few yards: go there
+    // first, then wander from there. A walk without a path pauses too.
+    float const walkUpReach = WalkUpReach(sObjectMgr->GetQuestTemplate(questId), data.objectiveIdx);
+    if (walkUpReach > 0.0f && bot->GetDistance(data.pos) > walkUpReach)
+    {
+        data.poiWanderAt = getMSTime();
+        data.poiWanderPause = urand(poiWanderPauseMin, poiWanderPauseMax);
+        return MoveTo(data.pos.GetMapId(), data.pos.GetPositionX(), data.pos.GetPositionY(),
+                      data.pos.GetPositionZ(), false, false, false, true);
+    }
+
     if (!MoveRandomNear(8.0f))
         return false;
 
@@ -847,8 +873,9 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
         return true;
 
     int32 const objectiveIdx = data.objectiveIdx;
-    uint32 const entry = QuestObjectEntry(sObjectMgr->GetQuestTemplate(data.questId), objectiveIdx);
-    if (!entry || (data.questObjectNoCredit & (1u << objectiveIdx)) || !bot->IsAlive() || bot->IsInCombat() ||
+    std::vector<uint32> const entries =
+        QuestObjectEntries(sObjectMgr->GetQuestTemplate(data.questId), objectiveIdx);
+    if (entries.empty() || (data.questObjectNoCredit & (1u << objectiveIdx)) || !bot->IsAlive() || bot->IsInCombat() ||
         bot->GetDistance(data.pos) > questObjectSearchRadius)
         return false;
 
@@ -861,7 +888,7 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
             return false;
 
         data.questObjectSearchedAt = getMSTime();
-        object = FindQuestObject(data, entry);
+        object = FindQuestObject(data, entries);
         if (!object)
             return false;
 
@@ -1015,10 +1042,10 @@ bool NewRpgDoQuestAction::AwaitQuestObjectCredit(NewRpgInfo::DoQuest& data)
     return true;
 }
 
-GameObject* NewRpgDoQuestAction::FindQuestObject(NewRpgInfo::DoQuest const& data, uint32 entry)
+GameObject* NewRpgDoQuestAction::FindQuestObject(NewRpgInfo::DoQuest const& data, std::vector<uint32> const& entries)
 {
     std::list<GameObject*> objects;
-    bot->GetGameObjectListWithEntryInGrid(objects, entry, questObjectSearchRadius);
+    bot->GetGameObjectListWithEntryInGrid(objects, entries, questObjectSearchRadius);
 
     GameObject* nearest = nullptr;
     float nearestDist = questObjectSearchRadius;
@@ -1042,9 +1069,10 @@ NewRpgDoQuestAction::QuestObjectOpening NewRpgDoQuestAction::GetQuestObjectOpeni
 {
     QuestObjectOpening opening;
 
-    // Only a goober gives the objective's credit when used (GameObject::Use).
-    if (object->GetGoType() != GAMEOBJECT_TYPE_GOOBER || !object->isSpawned() ||
-        object->GetGoState() != GO_STATE_READY || !bot->InSamePhase(object) || object->IsHostileTo(bot))
+    // Only a goober gives the credit of an object objective when used (GameObject::Use).
+    if ((object->GetGoType() != GAMEOBJECT_TYPE_GOOBER && !DCQuestTalk::IsCreditObject(object->GetEntry())) ||
+        !object->isSpawned() || object->GetGoState() != GO_STATE_READY || !bot->InSamePhase(object) ||
+        object->IsHostileTo(bot))
         return opening;
 
     if (object->HasGameObjectFlag(GO_FLAG_IN_USE) || object->HasGameObjectFlag(GO_FLAG_LOCKED) ||

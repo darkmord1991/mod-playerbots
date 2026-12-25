@@ -567,6 +567,17 @@ void Index::BuildMap(uint32 mapId)
             if (!positions.empty())
                 continue;
 
+            // Objects whose use gives the credit make the quest playable, and so do creatures whose script gives it
+            // when they die or a player walks up to them. The objective stays a point goal all the same, for a bot
+            // that finds none of them or gets no credit there.
+            if (target > 0)
+            {
+                for (uint32 object : DCQuestTalk::GetCreditObjects(static_cast<uint32>(target)))
+                    AppendSpawns(positions, goSpawns, object);
+                for (uint32 source : DCQuestTalk::GetScriptedSources(static_cast<uint32>(target)))
+                    AppendSpawns(positions, creatureSpawns, source);
+            }
+
             if (withPoint & (1u << i))
                 spawns.pointGoals |= 1u << i;
             else if (positions.empty())
@@ -705,6 +716,14 @@ ObjectiveSpawns BuildObjectiveSpawns(bool withDatabase)
     for (auto const& [credit, entry] : DCQuestTalk::GetOtherTalkers())
         if (creatureEntries.count(credit))
             out.creditedBy[credit].push_back(entry);
+    for (uint32 credit : creatureEntries)
+    {
+        std::vector<uint32> const& objects = DCQuestTalk::GetCreditObjects(credit);
+        goEntries.insert(objects.begin(), objects.end());
+        for (uint32 source : DCQuestTalk::GetScriptedSources(credit))
+            if (source != credit)
+                out.creditedBy[credit].push_back(source);
+    }
     for (auto const& [credit, sources] : out.creditedBy)
         creatureEntries.insert(sources.begin(), sources.end());
 
@@ -906,6 +925,8 @@ WorldPosition const* DCQuestSpawnIndex::FindObjectiveTargetNear(uint32 questId, 
             if (credits != spawns.creditedBy.end())
                 for (uint32 source : credits->second)
                     consider(spawns.creatures, source);
+            for (uint32 object : DCQuestTalk::GetCreditObjects(static_cast<uint32>(target)))
+                consider(spawns.gameObjects, object);
         }
         else if (target < 0)
             consider(spawns.gameObjects, static_cast<uint32>(-target));

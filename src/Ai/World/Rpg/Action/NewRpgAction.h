@@ -114,8 +114,8 @@ protected:
     bool DoIncompleteQuest(NewRpgInfo::DoQuest& data);
     bool DoCompletedQuest(NewRpgInfo::DoQuest& data);
     bool PickUpQuest(NewRpgInfo::DoQuest& data);
-    // DarkChaos: an object objective is done by using the object, which bots otherwise only do for loot: a click,
-    // or the key item of an item lock used on it.
+    // DarkChaos: an object objective, or a kill credit an object gives (DCQuestTalk::GetCreditObjects), is done by
+    // using the object, which bots otherwise only do for loot: a click, or the key item of an item lock used on it.
     struct QuestObjectOpening
     {
         bool opens{false};
@@ -124,7 +124,7 @@ protected:
     };
     bool UseQuestObject(NewRpgInfo::DoQuest& data);
     bool AwaitQuestObjectCredit(NewRpgInfo::DoQuest& data);
-    GameObject* FindQuestObject(NewRpgInfo::DoQuest const& data, uint32 entry);
+    GameObject* FindQuestObject(NewRpgInfo::DoQuest const& data, std::vector<uint32> const& entries);
     QuestObjectOpening GetQuestObjectOpening(GameObject* object);
 
     // DarkChaos: an objective whose credit a creature gives by gossip, spell click or the quest's item used on it

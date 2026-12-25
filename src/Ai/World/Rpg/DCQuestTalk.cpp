@@ -10,18 +10,25 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "ConditionMgr.h"
 #include "Creature.h"
+#include "DBCStores.h"
+#include "DCQuestSpawnIndex.h"
 #include "DCSpawnEntries.h"
 #include "DatabaseEnv.h"
+#include "GameObject.h"
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "QueryResult.h"
 #include "QuestDef.h"
 #include "SmartScriptMgr.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 
 namespace
 {
+using DCQuestTalk::ItemUse;
 using DCQuestTalk::Talk;
 using DCQuestTalk::Way;
 
@@ -33,7 +40,32 @@ struct Spawn
 
 std::unordered_map<uint32, std::vector<Talk>> Talks;       // kill credit -> how to get it
 std::unordered_map<uint32, std::vector<Talk>> QuestTalks;  // quest -> how to get its event
-std::unordered_map<uint32, std::vector<Spawn>> Spawns;     // creature of QuestTalks -> its spawns
+std::unordered_map<uint32, std::vector<uint32>> QuestWalkUps;  // quest -> creatures whose sight gives its event
+std::unordered_map<uint32, std::vector<Spawn>> Spawns;     // creature of QuestTalks and QuestWalkUps -> its spawns
+std::unordered_map<uint32, std::vector<ItemUse>> ItemUses;  // creature -> the quests whose item is used on it
+std::unordered_map<uint32, std::vector<uint32>> CreditObjects;  // kill credit -> the objects whose use gives it
+std::unordered_set<uint32> CreditObjectEntries;                 // all of these objects
+std::unordered_map<uint32, std::vector<uint32>> ScriptedSources;  // kill credit -> creatures, see GetScriptedSources
+std::unordered_map<uint32, float> WalkUpReach;                    // those for walking up -> see GetWalkUpReach
+
+// A bot goes at least this close to a creature that gives a credit for walking up to it.
+constexpr float WALK_UP_MIN_REACH = 2.0f;
+
+// A timed action list gives an object's credit at most this late: the bot does not wait longer for it.
+constexpr uint32 OBJECT_CREDIT_MAX_DELAY = 2 * IN_MILLISECONDS;
+
+// Someone an event turns against the player: a creature it summons, or the script's own creature.
+struct Foe
+{
+    uint32 entry;  // 0: the script's own creature
+    uint32 delay;
+};
+
+bool IsHostileFaction(uint32 factionId)
+{
+    FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(factionId);
+    return faction && faction->IsHostileToPlayers();
+}
 
 struct Credit
 {
@@ -46,10 +78,11 @@ struct Credit
 struct Outcome
 {
     std::vector<Credit> credits;
+    std::vector<Foe> foes;
     int32 teleportMap{-1};  // it teleports the player to this map
     bool leaves{false};     // it puts the player on a flight or on several maps, which no quest step should do to a bot
 
-    // Notes the credit or the journey of one action.
+    // Notes the credit, the foe or the journey of one action.
     void AddAction(SmartScriptHolder const& e, uint32 delay)
     {
         switch (e.GetActionType())
@@ -63,14 +96,65 @@ struct Outcome
                 if (e.action.quest.quest)
                     credits.push_back({true, e.action.quest.quest, delay});
                 break;
+            case SMART_ACTION_SET_FACTION:
+                if (e.GetTargetType() == SMART_TARGET_SELF && IsHostileFaction(e.action.faction.factionID))
+                    foes.push_back({0, delay});
+                break;
+            case SMART_ACTION_SUMMON_CREATURE:
+                foes.push_back({e.action.summonCreature.creature, delay});
+                break;
             case SMART_ACTION_TELEPORT:
                 AddTeleport(e.action.teleport.mapID);
                 break;
             case SMART_ACTION_ACTIVATE_TAXI:
                 leaves = true;
                 break;
+            case SMART_ACTION_CAST:
+            case SMART_ACTION_SELF_CAST:
+            case SMART_ACTION_INVOKER_CAST:
+                AddSpell(e, delay);
+                break;
             default:
                 break;
+        }
+    }
+
+    // Some options have a spell give the credit. The spell has to reach the player: the player casts it, or the
+    // creature casts it on the player.
+    void AddSpell(SmartScriptHolder const& e, uint32 delay)
+    {
+        bool const onPlayer = e.GetTargetType() == SMART_TARGET_ACTION_INVOKER;
+        bool const playerCasts = e.GetActionType() == SMART_ACTION_INVOKER_CAST ||
+                                 (e.GetActionType() == SMART_ACTION_SELF_CAST && onPlayer);
+        if (SpellInfo const* info = sSpellMgr->GetSpellInfo(e.action.cast.spell))
+            AddSpell(info, onPlayer, playerCasts, delay);
+    }
+
+    void AddSpell(SpellInfo const* info, bool onPlayer, bool playerCasts, uint32 delay)
+    {
+        // A pet or a guardian would fight for the player.
+        for (SpellEffectInfo const& effect : info->Effects)
+        {
+            SummonPropertiesEntry const* summon = effect.Effect == SPELL_EFFECT_SUMMON && effect.MiscValue > 0
+                                                      ? sSummonPropertiesStore.LookupEntry(effect.MiscValueB)
+                                                      : nullptr;
+            if (summon && summon->Category == SUMMON_CATEGORY_WILD)
+                foes.push_back({static_cast<uint32>(effect.MiscValue), delay});
+        }
+
+        if (!onPlayer && !playerCasts)
+            return;
+
+        for (SpellEffectInfo const& effect : info->Effects)
+        {
+            bool const hitsCaster = effect.TargetA.GetTarget() == TARGET_UNIT_CASTER;
+            if (effect.MiscValue <= 0 || !(hitsCaster ? playerCasts : onPlayer))
+                continue;
+
+            if (effect.Effect == SPELL_EFFECT_KILL_CREDIT || effect.Effect == SPELL_EFFECT_KILL_CREDIT2)
+                credits.push_back({false, static_cast<uint32>(effect.MiscValue), delay});
+            else if (effect.Effect == SPELL_EFFECT_QUEST_COMPLETE)
+                credits.push_back({true, static_cast<uint32>(effect.MiscValue), delay});
         }
     }
 
@@ -119,12 +203,57 @@ Outcome FollowEvent(SmartAIEventList const& events, SmartScriptHolder const& fir
     return outcome;
 }
 
+// True when a bot can beat the creature alone once it is an enemy. `turned`: the script makes it one.
+bool IsBeatableFoe(CreatureTemplate const& proto, bool turned)
+{
+    if (proto.rank != CREATURE_ELITE_NORMAL && proto.rank != CREATURE_ELITE_RARE)
+        return false;
+
+    return turned || (IsHostileFaction(proto.faction) &&
+                      !(proto.unit_flags & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC |
+                                            UNIT_FLAG_NOT_SELECTABLE)));
+}
+
+// True when bots attack the creature by themselves. GrindTargetValue leaves out what is not hostile when it is
+// friendly, has a gossip or another service, or drops nothing.
+bool IsAttackedAnyway(CreatureTemplate const& proto)
+{
+    if (proto.unit_flags & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC | UNIT_FLAG_NOT_SELECTABLE))
+        return false;
+
+    FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(proto.faction);
+    return faction && (faction->IsHostileToPlayers() || (!proto.npcflag && proto.lootid &&
+                                                         !(faction->friendlyMask & FACTION_MASK_PLAYER)));
+}
+
+// The kill credits a player gets for beating the creature: from its death, or from its script when it dies or gives up.
+std::unordered_set<uint32> GetFightCredits(CreatureTemplate const& proto)
+{
+    std::unordered_set<uint32> credits{proto.Entry};
+    for (uint32 credit : proto.KillCredit)
+        if (credit)
+            credits.insert(credit);
+
+    if (proto.AIName != "SmartAI")
+        return credits;
+
+    SmartAIEventList const events =
+        sSmartScriptMgr->GetScript(static_cast<int32>(proto.Entry), SMART_SCRIPT_TYPE_CREATURE);
+    for (SmartScriptHolder const& e : events)
+        if (e.GetEventType() == SMART_EVENT_DEATH || e.GetEventType() == SMART_EVENT_HEALTH_PCT)
+            for (Credit const& credit : FollowEvent(events, e).credits)
+                if (!credit.isQuest)
+                    credits.insert(credit.id);
+
+    return credits;
+}
+
 using SpellsByCredit = std::unordered_map<uint32, std::unordered_set<uint32>>;
 
-// The on-use spells of the items the quest gives or asks for.
-std::unordered_set<uint32> QuestItemSpells(Quest const* quest)
+// The on-use spells of the items the quest gives or asks for, each with its item.
+std::unordered_map<uint32, uint32> QuestItemSpells(Quest const* quest)
 {
-    std::unordered_set<uint32> spells;
+    std::unordered_map<uint32, uint32> spells;
     auto const add = [&spells](uint32 itemId)
     {
         ItemTemplate const* proto = itemId ? sObjectMgr->GetItemTemplate(itemId) : nullptr;
@@ -133,7 +262,7 @@ std::unordered_set<uint32> QuestItemSpells(Quest const* quest)
 
         for (_Spell const& spell : proto->Spells)
             if (spell.SpellId > 0 && spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE)
-                spells.insert(static_cast<uint32>(spell.SpellId));
+                spells.emplace(static_cast<uint32>(spell.SpellId), itemId);
     };
 
     add(quest->GetSrcItemId());
@@ -143,6 +272,79 @@ std::unordered_set<uint32> QuestItemSpells(Quest const* quest)
         add(itemId);
 
     return spells;
+}
+
+void InsertSpells(std::unordered_set<uint32>& to, std::unordered_map<uint32, uint32> const& spells)
+{
+    for (auto const& [spellId, itemId] : spells)
+        to.insert(spellId);
+}
+
+// Fills ItemUses from the talks of every quest's objectives and event.
+void LoadItemUses()
+{
+    for (auto const& [questId, quest] : sObjectMgr->GetQuestTemplates())
+    {
+        std::unordered_map<uint32, uint32> const spells = QuestItemSpells(quest);
+        if (spells.empty())
+            continue;
+
+        auto const add = [&](std::vector<Talk> const& talks, int32 objectiveIdx)
+        {
+            for (Talk const& talk : talks)
+            {
+                auto const spell = talk.way == Way::Item ? spells.find(talk.spellId) : spells.end();
+                if (spell != spells.end())
+                    ItemUses[talk.creature].push_back({questId, objectiveIdx, spell->second, talk.onDead, talk.range});
+            }
+        };
+
+        for (int32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+            if (quest->RequiredNpcOrGo[i] > 0)
+                add(DCQuestTalk::GetTalks(static_cast<uint32>(quest->RequiredNpcOrGo[i])), i);
+        add(DCQuestTalk::GetQuestTalks(questId), DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX);
+    }
+}
+
+// True when a condition asks for a dead creature. The creature is the condition's target `creatureTarget`.
+template <typename Conditions>
+bool AsksForDead(Conditions const& conditions, uint8 creatureTarget)
+{
+    return std::any_of(conditions.begin(), conditions.end(),
+                       [creatureTarget](Condition const* condition)
+                       {
+                           return condition->ConditionType == CONDITION_ALIVE && condition->NegativeCondition &&
+                                  condition->ConditionTarget == creatureTarget;
+                       });
+}
+
+// True when the item's spell, or the creature's script for it, works on the dead creature only.
+bool WorksOnDeadOnly(uint32 entry, uint32 eventId, SpellInfo const* info)
+{
+    // The creature is target 1 of the script event and of the spell, and target 0 of a spell effect.
+    if (AsksForDead(sConditionMgr->GetConditionsForSmartEvent(static_cast<int32>(entry), eventId,
+                                                              SMART_SCRIPT_TYPE_CREATURE), 1) ||
+        AsksForDead(sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_SPELL, info->Id), 1))
+        return true;
+
+    return std::any_of(info->Effects.begin(), info->Effects.end(),
+                       [](SpellEffectInfo const& effect)
+                       {
+                           return effect.ImplicitTargetConditions &&
+                                  AsksForDead(*effect.ImplicitTargetConditions, 0);
+                       });
+}
+
+// How far from the creature the item's spell works. 0 when that is not known: a spell around the player.
+float ItemRange(SpellInfo const* info)
+{
+    bool const aimed = (info->GetExplicitTargetMask() & (TARGET_FLAG_UNIT_MASK | TARGET_FLAG_DEST_LOCATION)) ||
+                       std::any_of(info->Effects.begin(), info->Effects.end(),
+                                   [](SpellEffectInfo const& effect)
+                                   {
+                                       return effect.TargetA.GetSelectionCategory() == TARGET_SELECT_CATEGORY_NEARBY;
+                                   });
+    return aimed ? info->GetMaxRange(info->IsPositive()) : 0.0f;
 }
 
 void AddTalk(std::vector<Talk>& talks, Talk const& talk)
@@ -155,13 +357,287 @@ void AddTalk(std::vector<Talk>& talks, Talk const& talk)
     if (std::none_of(talks.begin(), talks.end(), same))
         talks.push_back(talk);
 }
+
+// Adds the talks that start the fight for a credit. They are the last choice: only for a credit no talk gives and no
+// spawned creature gives that bots attack anyway.
+size_t AddFights(std::vector<std::pair<uint32, Talk>> const& fights)
+{
+    std::unordered_set<uint32> open;
+    for (auto const& [credit, talk] : fights)
+        if (!Talks.count(credit))
+            open.insert(credit);
+
+    std::unordered_set<uint32> seen;
+    if (!open.empty())
+        for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
+            for (uint32 entry : DCCreatureSpawnEntries(data))
+            {
+                CreatureTemplate const* proto =
+                    seen.insert(entry).second ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
+                if (!proto || !IsAttackedAnyway(*proto))
+                    continue;
+
+                open.erase(entry);
+                for (uint32 credit : proto->KillCredit)
+                    open.erase(credit);
+            }
+
+    for (auto const& [credit, talk] : fights)
+        if (open.count(credit))
+            AddTalk(Talks[credit], talk);
+
+    return open.size();
+}
+
+// True for an object a player uses with a plain click or its lock's opening spell. Chests are left to the loot
+// strategy, the other kinds do nothing when clicked or keep the player (chairs, transports, mailboxes).
+bool IsUsable(GameObjectTemplate const& proto)
+{
+    return proto.type == GAMEOBJECT_TYPE_DOOR || proto.type == GAMEOBJECT_TYPE_BUTTON ||
+           proto.type == GAMEOBJECT_TYPE_QUESTGIVER || proto.type == GAMEOBJECT_TYPE_GOOBER ||
+           proto.type == GAMEOBJECT_TYPE_SPELLCASTER;
+}
+
+// True for a SmartAI event of an object that runs when a player uses it.
+bool IsUseEvent(SmartScriptHolder const& e)
+{
+    // Filter 2 waits for the client's own report of the use, which a bot does not send.
+    if (e.GetEventType() == SMART_EVENT_GOSSIP_HELLO)
+        return e.event.gossipHello.filter != 2;
+
+    return e.GetEventType() == SMART_EVENT_GO_STATE_CHANGED && e.event.goStateChanged.state == GO_ACTIVATED;
+}
+
+// Adds the kill credits a creature gives to the players near it when an object sends it this data ("open the cage").
+void AddDataCredits(SmartScriptHolder const& sent, std::unordered_set<uint32>& credits)
+{
+    if (sent.GetActionType() != SMART_ACTION_SET_DATA)
+        return;
+
+    uint32 entry = 0;
+    if (sent.GetTargetType() == SMART_TARGET_CREATURE_DISTANCE)
+        entry = sent.target.unitDistance.creature;
+    else if (sent.GetTargetType() == SMART_TARGET_CLOSEST_CREATURE)
+        entry = sent.target.unitClosest.entry;
+
+    CreatureTemplate const* proto = entry ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
+    if (!proto || proto->AIName != "SmartAI")
+        return;
+
+    // The one who sets the data is the object, so the credit has to look for the player.
+    for (SmartScriptHolder const& e : sSmartScriptMgr->GetScript(static_cast<int32>(entry), SMART_SCRIPT_TYPE_CREATURE))
+        if (e.GetEventType() == SMART_EVENT_DATA_SET && e.event.dataSet.id == sent.action.setData.field &&
+            e.event.dataSet.value == sent.action.setData.data &&
+            e.GetActionType() == SMART_ACTION_CALL_KILLEDMONSTER && e.action.killedMonster.creature &&
+            (e.GetTargetType() == SMART_TARGET_CLOSEST_PLAYER || e.GetTargetType() == SMART_TARGET_PLAYER_RANGE ||
+             e.GetTargetType() == SMART_TARGET_PLAYER_DISTANCE))
+            credits.insert(e.action.killedMonster.creature);
+}
+
+// The kill credits a player gets from using the object.
+std::unordered_set<uint32> GetObjectCredits(uint32 entry, GameObjectTemplate const& proto)
+{
+    std::unordered_set<uint32> credits;
+
+    // The spell a goober or a spell caster has the player cast on themselves.
+    uint32 const spellId = proto.type == GAMEOBJECT_TYPE_GOOBER        ? proto.goober.spellId
+                           : proto.type == GAMEOBJECT_TYPE_SPELLCASTER ? proto.spellcaster.spellId
+                                                                       : 0;
+    SpellInfo const* info = spellId ? sSpellMgr->GetSpellInfo(spellId) : nullptr;
+    if (info && !info->HasEffect(SPELL_EFFECT_TELEPORT_UNITS))
+        for (SpellEffectInfo const& effect : info->Effects)
+            if (effect.MiscValue > 0 &&
+                (effect.Effect == SPELL_EFFECT_KILL_CREDIT || effect.Effect == SPELL_EFFECT_KILL_CREDIT2))
+                credits.insert(static_cast<uint32>(effect.MiscValue));
+
+    if (proto.AIName != "SmartGameObjectAI")
+        return credits;
+
+    SmartAIEventList const events =
+        sSmartScriptMgr->GetScript(static_cast<int32>(entry), SMART_SCRIPT_TYPE_GAMEOBJECT);
+    for (SmartScriptHolder const& e : events)
+    {
+        if (!IsUseEvent(e))
+            continue;
+
+        Outcome const outcome = FollowEvent(events, e);
+        if (outcome.leaves || outcome.teleportMap >= 0)
+            continue;
+
+        AddDataCredits(e, credits);
+        for (Credit const& credit : outcome.credits)
+            if (!credit.isQuest && credit.delay <= OBJECT_CREDIT_MAX_DELAY)
+                credits.insert(credit.id);
+    }
+
+    return credits;
+}
+
+// Fills CreditObjects for the kill credits some quest asks for.
+void LoadCreditObjects(std::unordered_set<uint32> const& wanted)
+{
+    for (auto const& [entry, proto] : *sObjectMgr->GetGameObjectTemplates())
+    {
+        if (!IsUsable(proto))
+            continue;
+
+        for (uint32 credit : GetObjectCredits(entry, proto))
+        {
+            if (!wanted.count(credit))
+                continue;
+
+            CreditObjects[credit].push_back(entry);
+            CreditObjectEntries.insert(entry);
+        }
+    }
+}
+
+// Fills ScriptedSources and WalkUpReach for the kill credits some quest asks for: what a creature's SmartAI gives
+// when it dies or gives up, and what it gives to a player who comes near. Fills QuestWalkUps with the latter's quest
+// events.
+void LoadScriptedSources(std::unordered_set<uint32> const& wanted, std::unordered_set<uint32> const& eventQuests)
+{
+    // 2 health percent, 6 death, 10 a unit in sight out of combat
+    QueryResult result = WorldDatabase.Query("SELECT DISTINCT entryorguid FROM smart_scripts WHERE source_type = 0 "
+                                             "AND entryorguid > 0 AND event_type IN (2, 6, 10)");
+    if (!result)
+        return;
+
+    auto const addTo = [](std::vector<uint32>& sources, uint32 entry)
+    {
+        if (std::find(sources.begin(), sources.end(), entry) == sources.end())
+            sources.push_back(entry);
+    };
+    auto const add = [&addTo](uint32 credit, uint32 entry) { addTo(ScriptedSources[credit], entry); };
+
+    do
+    {
+        uint32 const entry = static_cast<uint32>((*result)[0].Get<int32>());
+        CreatureTemplate const* proto = sObjectMgr->GetCreatureTemplate(entry);
+        if (!proto || proto->AIName != "SmartAI")
+            continue;
+
+        // The credits of the template itself (its own entry, KillCredit) are known without the script.
+        bool const isWeak = proto->rank == CREATURE_ELITE_NORMAL || proto->rank == CREATURE_ELITE_RARE;
+        if (isWeak && IsAttackedAnyway(*proto))
+            for (uint32 credit : GetFightCredits(*proto))
+                if (wanted.count(credit) && credit != entry && credit != proto->KillCredit[0] &&
+                    credit != proto->KillCredit[1])
+                    add(credit, entry);
+
+        // No bot walks up to an elite enemy.
+        if (!isWeak && IsHostileFaction(proto->faction))
+            continue;
+
+        SmartAIEventList const events =
+            sSmartScriptMgr->GetScript(static_cast<int32>(entry), SMART_SCRIPT_TYPE_CREATURE);
+        for (SmartScriptHolder const& e : events)
+        {
+            if (e.GetEventType() != SMART_EVENT_OOC_LOS)
+                continue;
+
+            Outcome const outcome = FollowEvent(events, e);
+            if (outcome.leaves || outcome.teleportMap >= 0)
+                continue;
+
+            for (Credit const& credit : outcome.credits)
+            {
+                if (credit.isQuest)
+                {
+                    // A delivery: the one who waits for it says so as the player comes near.
+                    if (eventQuests.count(credit.id))
+                    {
+                        addTo(QuestWalkUps[credit.id], entry);
+                        Spawns[entry];
+                    }
+                    continue;
+                }
+
+                if (!wanted.count(credit.id))
+                    continue;
+
+                add(credit.id, entry);
+                // Half the way in: the script measures to the creature, the bot walks to where it was placed.
+                float const reach = std::max(static_cast<float>(e.event.los.maxDist) / 2.0f, WALK_UP_MIN_REACH);
+                float& known = WalkUpReach.try_emplace(credit.id, reach).first->second;
+                known = std::min(known, reach);
+            }
+        }
+    } while (result->NextRow());
+}
+
+// Adds what a spell click gives by its spell: the spell itself holds the credit, or the clicked creature's SmartAI
+// answers to being hit by it. Returns the number of credits and events known only from this.
+size_t LoadClicks(std::unordered_set<uint32> const& wanted, std::unordered_set<uint32> const& eventQuests)
+{
+    QueryResult result = WorldDatabase.Query("SELECT DISTINCT npc_entry FROM npc_spellclick_spells");
+    if (!result)
+        return 0;
+
+    size_t const before = Talks.size() + QuestTalks.size();
+    do
+    {
+        uint32 const entry = (*result)[0].Get<uint32>();
+        CreatureTemplate const* proto = sObjectMgr->GetCreatureTemplate(entry);
+        // A vehicle's click seats the bot, which would not get off again.
+        if (!proto || proto->VehicleId)
+            continue;
+
+        SpellClickInfoMapBounds const clicks = sObjectMgr->GetSpellClickInfoMapBounds(entry);
+        for (auto click = clicks.first; click != clicks.second; ++click)
+        {
+            SpellInfo const* info = sSpellMgr->GetSpellInfo(click->second.spellId);
+            if (!info)
+                continue;
+
+            // As Unit::HandleSpellClick reads the flags. The script knows the player only when the player casts.
+            bool const playerCasts = click->second.castFlags & NPC_CLICK_CAST_CASTER_CLICKER;
+            bool const onPlayer = click->second.castFlags & NPC_CLICK_CAST_TARGET_CLICKER;
+            std::vector<Outcome> outcomes(1);
+            outcomes[0].AddSpell(info, onPlayer, playerCasts, 0);
+            if (proto->AIName == "SmartAI" && playerCasts && !onPlayer)
+            {
+                SmartAIEventList const events =
+                    sSmartScriptMgr->GetScript(static_cast<int32>(entry), SMART_SCRIPT_TYPE_CREATURE);
+                for (SmartScriptHolder const& e : events)
+                    if (e.GetEventType() == SMART_EVENT_SPELLHIT && e.event.spellHit.spell == info->Id)
+                        outcomes.push_back(FollowEvent(events, e));
+            }
+
+            for (Outcome const& outcome : outcomes)
+            {
+                if (outcome.leaves)
+                    continue;
+
+                for (Credit const& credit : outcome.credits)
+                {
+                    if (!(credit.isQuest ? eventQuests : wanted).count(credit.id))
+                        continue;
+
+                    AddTalk((credit.isQuest ? QuestTalks : Talks)[credit.id],
+                            {entry, Way::Click, 0, 0, credit.delay, 0, outcome.teleportMap});
+                    if (credit.isQuest)
+                        Spawns[entry];
+                }
+            }
+        }
+    } while (result->NextRow());
+
+    return Talks.size() + QuestTalks.size() - before;
+}
 }  // namespace
 
 void DCQuestTalk::Init()
 {
     Talks.clear();
     QuestTalks.clear();
+    QuestWalkUps.clear();
     Spawns.clear();
+    ItemUses.clear();
+    CreditObjects.clear();
+    CreditObjectEntries.clear();
+    ScriptedSources.clear();
+    WalkUpReach.clear();
 
     // Only the credits and events some quest asks for are kept.
     std::unordered_set<uint32> wanted;
@@ -170,11 +646,11 @@ void DCQuestTalk::Init()
     SpellsByCredit eventSpells;   // the item spells of the quest
     for (auto const& [questId, quest] : sObjectMgr->GetQuestTemplates())
     {
-        std::unordered_set<uint32> const spells = QuestItemSpells(quest);
+        std::unordered_map<uint32, uint32> const spells = QuestItemSpells(quest);
         if (quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT))
         {
             eventQuests.insert(questId);
-            eventSpells[questId] = spells;
+            InsertSpells(eventSpells[questId], spells);
         }
 
         for (uint32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
@@ -184,11 +660,12 @@ void DCQuestTalk::Init()
 
             uint32 const credit = static_cast<uint32>(quest->RequiredNpcOrGo[i]);
             wanted.insert(credit);
-            creditSpells[credit].insert(spells.begin(), spells.end());
+            InsertSpells(creditSpells[credit], spells);
         }
     }
 
     uint32 leaving = 0;
+    std::vector<std::pair<uint32, Talk>> fights;
     // 8 spell hit, 62 gossip select, 64 gossip hello, 73 spell click
     if (QueryResult result = WorldDatabase.Query("SELECT DISTINCT entryorguid FROM smart_scripts "
                                                  "WHERE source_type = 0 AND entryorguid > 0 "
@@ -231,15 +708,27 @@ void DCQuestTalk::Init()
                         continue;
                 }
 
+                // Sets how the item of the credit's quest is used. False when the spell is none of its items'.
+                auto const fitsItem = [&](bool isQuest, uint32 credit)
+                {
+                    if (talk.way != Way::Item)
+                        return true;
+
+                    // Any other spell is a player's own or another creature's.
+                    SpellInfo const* info = sSpellMgr->GetSpellInfo(talk.spellId);
+                    if (!info || !(isQuest ? eventSpells : creditSpells)[credit].count(talk.spellId))
+                        return false;
+
+                    talk.onDead = WorksOnDeadOnly(entry, e.event_id, info);
+                    talk.range = ItemRange(info);
+                    return true;
+                };
+
                 Outcome const outcome = FollowEvent(events, e);
                 for (Credit const& credit : outcome.credits)
                 {
-                    if (!(credit.isQuest ? eventQuests : wanted).count(credit.id))
-                        continue;
-
-                    // Any other spell is a player's own or another creature's.
-                    if (talk.way == Way::Item &&
-                        !(credit.isQuest ? eventSpells : creditSpells)[credit.id].count(talk.spellId))
+                    if (!(credit.isQuest ? eventQuests : wanted).count(credit.id) ||
+                        !fitsItem(credit.isQuest, credit.id))
                         continue;
 
                     if (outcome.leaves)
@@ -254,10 +743,29 @@ void DCQuestTalk::Init()
                     if (credit.isQuest)
                         Spawns[entry];
                 }
+
+                if (outcome.leaves)
+                    continue;
+
+                for (Foe const& foe : outcome.foes)
+                {
+                    CreatureTemplate const* foeProto = foe.entry ? sObjectMgr->GetCreatureTemplate(foe.entry) : proto;
+                    if (!foeProto || !IsBeatableFoe(*foeProto, !foe.entry))
+                        continue;
+
+                    talk.creditDelay = foe.delay;
+                    talk.onlyOnMap = outcome.teleportMap;
+                    for (uint32 credit : GetFightCredits(*foeProto))
+                        if (wanted.count(credit) && fitsItem(false, credit))
+                            fights.emplace_back(credit, talk);
+                }
             }
         } while (result->NextRow());
     }
     size_t const smart = Talks.size();
+    size_t const clicked = LoadClicks(wanted, eventQuests);
+    size_t const talked = Talks.size();
+    size_t const fought = AddFights(fights);
 
     // A C++ script cannot be read; its creature is tried when it is the objective itself and has a gossip.
     for (uint32 credit : wanted)
@@ -266,6 +774,11 @@ void DCQuestTalk::Init()
         if (proto && proto->ScriptID && (proto->npcflag & UNIT_NPC_FLAG_GOSSIP) && !Talks.count(credit))
             AddTalk(Talks[credit], {credit, Way::Script, 0, 0, 0, 0, -1});
     }
+
+    size_t const scripted = Talks.size() - talked - fought;
+    LoadItemUses();
+    LoadCreditObjects(wanted);
+    LoadScriptedSources(wanted, eventQuests);
 
     if (!Spawns.empty())
         for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
@@ -279,9 +792,44 @@ void DCQuestTalk::Init()
 
     LOG_INFO("playerbots",
              "Quest talks: {} kill credits come from talking to a creature, clicking it or using an item on it, {} "
-             "from SmartAI and {} from scripted gossip, and the events of {} quests; {} left out because they put the "
-             "player on a flight",
-             Talks.size(), smart, Talks.size() - smart, QuestTalks.size(), leaving);
+             "from SmartAI, {} from scripted gossip and {} from a fight this starts, and the events of {} quests; {} "
+             "left out because they put the player on a flight. Quest items are used on {} creatures",
+             Talks.size(), smart, scripted, fought, QuestTalks.size(), leaving, ItemUses.size());
+    LOG_INFO("playerbots", "Quest objects: {} kill credits come from using one of {} objects", CreditObjects.size(),
+             CreditObjectEntries.size());
+    LOG_INFO("playerbots",
+             "Quest scripts: {} kill credits come from a creature's script, {} of them from walking up to it, {} quest "
+             "events from walking up to a creature, and {} credits and events from the spell of a click",
+             ScriptedSources.size(), WalkUpReach.size(), QuestWalkUps.size(), clicked);
+}
+
+std::vector<DCQuestTalk::ItemUse> const& DCQuestTalk::GetItemUses(uint32 creature)
+{
+    static std::vector<ItemUse> const none;
+    auto const uses = ItemUses.find(creature);
+    return uses != ItemUses.end() ? uses->second : none;
+}
+
+std::vector<uint32> const& DCQuestTalk::GetCreditObjects(uint32 credit)
+{
+    static std::vector<uint32> const none;
+    auto const objects = CreditObjects.find(credit);
+    return objects != CreditObjects.end() ? objects->second : none;
+}
+
+bool DCQuestTalk::IsCreditObject(uint32 entry) { return CreditObjectEntries.count(entry) != 0; }
+
+std::vector<uint32> const& DCQuestTalk::GetScriptedSources(uint32 credit)
+{
+    static std::vector<uint32> const none;
+    auto const sources = ScriptedSources.find(credit);
+    return sources != ScriptedSources.end() ? sources->second : none;
+}
+
+float DCQuestTalk::GetWalkUpReach(uint32 credit)
+{
+    auto const reach = WalkUpReach.find(credit);
+    return reach != WalkUpReach.end() ? reach->second : 0.0f;
 }
 
 std::vector<DCQuestTalk::Talk> const& DCQuestTalk::GetTalks(uint32 credit)
@@ -301,17 +849,24 @@ std::vector<DCQuestTalk::Talk> const& DCQuestTalk::GetQuestTalks(uint32 questId)
 std::vector<WorldPosition> DCQuestTalk::GetQuestTalkPositions(uint32 questId, uint32 mapId, uint32 phaseMask)
 {
     std::vector<WorldPosition> positions;
-    for (Talk const& talk : GetQuestTalks(questId))
+    auto const addSpawns = [&](uint32 creature)
     {
-        auto const spawns = Spawns.find(talk.creature);
+        auto const spawns = Spawns.find(creature);
         if (spawns == Spawns.end())
-            continue;
+            return;
 
         // Phase 1 always counts, as in DCQuestSpawnIndex.
         for (Spawn const& spawn : spawns->second)
             if (spawn.pos.GetMapId() == mapId && (spawn.phaseMask & (phaseMask | PHASEMASK_NORMAL)))
                 positions.push_back(spawn.pos);
-    }
+    };
+
+    for (Talk const& talk : GetQuestTalks(questId))
+        addSpawns(talk.creature);
+
+    if (auto const walkUps = QuestWalkUps.find(questId); walkUps != QuestWalkUps.end())
+        for (uint32 creature : walkUps->second)
+            addSpawns(creature);
 
     return positions;
 }
