@@ -47,6 +47,7 @@ public:
 
 private:
     bool IsLootTargetInRange();
+    bool IsAtQuestObject() const;
     Player* master;
     ShapeshiftForm masterInShapeshiftForm;
     ShapeshiftForm botInShapeshiftForm;

@@ -32,6 +32,13 @@ static constexpr uint32 MOUNT_CAST_MARGIN_MS = 500;
 static constexpr int32 MOUNT_CAST_MAX_MS = 5000;
 static constexpr int32 MOUNT_ITEM_CAST_MS = 3000;
 static constexpr uint32 MOUNT_RETRY_DELAY_MS = 30000;
+// A bot stays on foot this near to the object of its quest, or to the creature it is to use its quest's item on, and
+// this long after the cast on it (the wait for its credit, NewRpgDoQuestAction::questObjectCreditWait).
+static constexpr float QUEST_OBJECT_ON_FOOT_DISTANCE = 15.0f;
+// An item with a long range goes on a creature that would fight back from up to 25 yd away
+// (NewRpgDoQuestAction::questItemMaxDistance).
+static constexpr float QUEST_PREY_ON_FOOT_DISTANCE = 30.0f;
+static constexpr uint32 QUEST_OBJECT_CREDIT_WAIT_MS = 3000;
 
 // Preferred mounts per bot, loaded once at startup by LoadPreferredMounts()
 std::unordered_map<uint32, PreferredMountCache> CheckMountStateAction::mountCache;
@@ -90,6 +97,35 @@ MountData CollectMountData(Player const* bot)
 bool CheckMountStateAction::IsLootTargetInRange()
 {
     return AI_VALUE(bool, "can loot");
+}
+
+// The spell that opens a quest object is cast on foot (NewRpgDoQuestAction::UseQuestObject), and so is a quest's item
+// used on a creature (TalkForQuest). The dismount sends the speed change that runs this action again: the bot mounted
+// at once, got off again, and never came to the use (33 bots at Chief Telemancer Oculeth, for hours).
+bool CheckMountStateAction::IsAtQuestObject() const
+{
+    auto const* quest = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data);
+    if (!quest)
+        return false;
+
+    if (quest->questObjectUsedAt &&
+        GetMSTimeDiffToNow(quest->questObjectUsedAt) < quest->questObjectCastMs + QUEST_OBJECT_CREDIT_WAIT_MS)
+        return true;
+
+    if (quest->questTalkTakesItem)
+    {
+        // questTalkedAt moves on while the item's spell is cast.
+        if (quest->questTalkedAt && GetMSTimeDiffToNow(quest->questTalkedAt) < QUEST_OBJECT_CREDIT_WAIT_MS)
+            return true;
+
+        Creature const* talker = quest->questTalker ? botAI->GetCreature(quest->questTalker) : nullptr;
+        float const onFoot = quest->questTalkerIsPrey ? QUEST_PREY_ON_FOOT_DISTANCE : QUEST_OBJECT_ON_FOOT_DISTANCE;
+        if (talker && bot->IsWithinDistInMap(talker, onFoot))
+            return true;
+    }
+
+    GameObject const* object = quest->questObject ? botAI->GetGameObject(quest->questObject) : nullptr;
+    return object && bot->IsWithinDistInMap(object, QUEST_OBJECT_ON_FOOT_DISTANCE);
 }
 
 bool CheckMountStateAction::Execute(Event /*event*/)
@@ -170,7 +206,7 @@ bool CheckMountStateAction::Execute(Event /*event*/)
 
     // No real master (random bot or SelfBot) OR bot in BG
     if ((noRealMaster || inBattleground) && !bot->IsMounted() &&
-        noAttackers && shouldMount && !bot->IsInCombat() && !lootTargetInRange)
+        noAttackers && shouldMount && !bot->IsInCombat() && !lootTargetInRange && !IsAtQuestObject())
         return Mount();
 
     if (!bot->IsFlying() && shouldDismount && bot->IsMounted() &&
