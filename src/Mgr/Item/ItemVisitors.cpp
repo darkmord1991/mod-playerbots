@@ -23,8 +23,31 @@ bool FindStartQuestItemVisitor::Visit(Item* item)
     return FindUsableItemVisitor::Visit(item);
 }
 
+// DarkChaos: above level 80 a potion from long ago restores next to nothing, but it kept the bot from getting a
+// better one and could be the one it drank.
+FindPotionVisitor::FindPotionVisitor(Player* bot, uint32 effectId) : FindUsableItemVisitor(bot), effectId(effectId),
+    minRequiredLevel(bot->GetLevel() > 80 ? bot->GetLevel() - MAX_PERCENT_POTION_LEVEL_DELTA : 0)
+{
+}
+
+uint32 FindPotionVisitor::GetPotionEffect(uint32 effect)
+{
+    switch (effect)
+    {
+        case SPELL_EFFECT_HEAL_PCT:
+            return SPELL_EFFECT_HEAL;
+        case SPELL_EFFECT_ENERGIZE_PCT:
+            return SPELL_EFFECT_ENERGIZE;
+        default:
+            return effect;
+    }
+}
+
 bool FindPotionVisitor::Accept(ItemTemplate const* proto)
 {
+    if (proto->RequiredLevel < minRequiredLevel)
+        return false;
+
     if (proto->Class == ITEM_CLASS_CONSUMABLE &&
         (proto->SubClass == ITEM_SUBCLASS_POTION || proto->SubClass == ITEM_SUBCLASS_FLASK))
     {
@@ -36,7 +59,7 @@ bool FindPotionVisitor::Accept(ItemTemplate const* proto)
 
             for (uint8 i = 0; i < 3; i++)
             {
-                if (spellInfo->Effects[i].Effect == effectId)
+                if (GetPotionEffect(spellInfo->Effects[i].Effect) == effectId)
                     return true;
             }
         }

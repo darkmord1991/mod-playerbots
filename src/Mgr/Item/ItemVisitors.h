@@ -341,12 +341,19 @@ public:
 class FindPotionVisitor : public FindUsableItemVisitor
 {
 public:
-    FindPotionVisitor(Player* bot, uint32 effectId) : FindUsableItemVisitor(bot), effectId(effectId) {}
+    // DarkChaos: a potion that restores a share of the health or mana is still useful this many levels later.
+    static constexpr uint32 MAX_PERCENT_POTION_LEVEL_DELTA = 60;
+
+    FindPotionVisitor(Player* bot, uint32 effectId);
 
     bool Accept(ItemTemplate const* proto) override;
 
+    // DarkChaos: most potions above level 80 restore a share (SPELL_EFFECT_HEAL_PCT, SPELL_EFFECT_ENERGIZE_PCT).
+    static uint32 GetPotionEffect(uint32 effect);
+
 private:
     uint32 effectId;
+    uint32 minRequiredLevel;
 };
 
 class FindFoodVisitor : public FindUsableItemVisitor

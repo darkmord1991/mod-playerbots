@@ -10,6 +10,7 @@
 #include "DBCStores.h"
 #include "GuildTaskMgr.h"
 #include "Item.h"
+#include "ItemVisitors.h"
 #include "LootObjectStack.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotFactory.h"
@@ -1194,10 +1195,11 @@ std::string const ItemUsageValue::GetConsumableType(ItemTemplate const* proto, b
             if (spellInfo)
                 for (int i = 0; i < 3; i++)
                 {
-                    if (spellInfo->Effects[i].Effect == SPELL_EFFECT_ENERGIZE && hasMana)
+                    uint32 const effect = FindPotionVisitor::GetPotionEffect(spellInfo->Effects[i].Effect);
+                    if (effect == SPELL_EFFECT_ENERGIZE && hasMana)
                         return "mana potion";
 
-                    if (spellInfo->Effects[i].Effect == SPELL_EFFECT_HEAL)
+                    if (effect == SPELL_EFFECT_HEAL)
                         return "healing potion";
                 }
         }

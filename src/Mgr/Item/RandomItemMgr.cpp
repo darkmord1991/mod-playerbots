@@ -8,6 +8,7 @@
 #include "PlayerbotsDatabase.h"
 #include "DBCStores.h"
 #include "ItemTemplate.h"
+#include "ItemVisitors.h"
 #include "Playerbots.h"
 #include <algorithm>
 #include <mutex>
@@ -2770,12 +2771,16 @@ void RandomItemMgr::BuildCachePotion()
             continue;
 
         // skip potions whose primary effect is not heal or energize
-        if (spellInfo->Effects[EFFECT_0].Effect != SPELL_EFFECT_HEAL &&
-            spellInfo->Effects[EFFECT_0].Effect != SPELL_EFFECT_ENERGIZE)
+        uint32 const effect = FindPotionVisitor::GetPotionEffect(spellInfo->Effects[EFFECT_0].Effect);
+        if (effect != SPELL_EFFECT_HEAL && effect != SPELL_EFFECT_ENERGIZE)
             continue;
 
-        if (spellInfo->Effects[EFFECT_0].Effect == SPELL_EFFECT_ENERGIZE &&
-            spellInfo->Effects[EFFECT_0].MiscValue != POWER_MANA)
+        // DarkChaos: potions that restore a share exist above level 80 only, with up to 60 levels between them
+        bool const isPercent = effect != spellInfo->Effects[EFFECT_0].Effect;
+        if (isPercent && proto->RequiredLevel <= 80)
+            continue;
+
+        if (effect == SPELL_EFFECT_ENERGIZE && spellInfo->Effects[EFFECT_0].MiscValue != POWER_MANA)
             continue;
 
         // do not accept potions/flasks with more than one spell effects, only
@@ -2795,11 +2800,12 @@ void RandomItemMgr::BuildCachePotion()
             continue;
 
         uint32 requiredLevel = proto->RequiredLevel;
-        uint32 effect = spellInfo->Effects[EFFECT_0].Effect;
+        uint32 const maxLevelDelta =
+            isPercent ? FindPotionVisitor::MAX_PERCENT_POTION_LEVEL_DELTA : MAX_POTION_LEVEL_DELTA;
         for (uint32 level = std::max(1u, requiredLevel); level <= DEFAULT_MAX_LEVEL; ++level)
         {
             // skip levels outside the potion relevance window
-            if (level > MAX_POTION_LEVEL_DELTA && level - requiredLevel > MAX_POTION_LEVEL_DELTA)
+            if (level > maxLevelDelta && level - requiredLevel > maxLevelDelta)
                 break;
 
             potionCache[level][effect].push_back(itr.first);
