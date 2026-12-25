@@ -73,6 +73,11 @@ public:
         creators["legion-nh"] = &RaidStrategyContext::legion_nh;  // The Nighthold
         creators["legion-tos"] = &RaidStrategyContext::legion_tos;  // Tomb of Sargeras
         creators["legion-ant"] = &RaidStrategyContext::legion_ant;  // Antorus, the Burning Throne
+
+        // Cataclysm (DarkChaos ports)
+        creators["cata-tofw"] = &RaidStrategyContext::cata_tofw;  // Throne of the Four Winds
+        creators["cata-bot"] = &RaidStrategyContext::cata_bot;  // The Bastion of Twilight
+        creators["cata-bwd"] = &RaidStrategyContext::cata_bwd;  // Blackwing Descent
     }
 
 private:
@@ -108,6 +113,9 @@ private:
     static Strategy* legion_nh(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-nh"); }
     static Strategy* legion_tos(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-tos"); }
     static Strategy* legion_ant(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "legion-ant"); }
+    static Strategy* cata_tofw(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "cata-tofw"); }
+    static Strategy* cata_bot(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "cata-bot"); }
+    static Strategy* cata_bwd(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "cata-bwd"); }
 };
 
 #endif

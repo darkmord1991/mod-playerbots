@@ -220,6 +220,15 @@ struct TankSplitRule
     bool apart = false;
 };
 
+// Nobody dispels anything while a member carries the aura and fewer than this many (with him) stand within the radius:
+// its end does the harm, and that is divided among those who are near.
+struct KeepAuraRule
+{
+    uint32 aura;
+    float radius;
+    uint8 members;
+};
+
 // Where a mechanic that fits no row sends the bot now. straight: a line through the air instead of a path. hold: no new
 // step; the bot stays, or ends the step that runs, and nothing else moves it.
 struct SpecialSpot
@@ -251,6 +260,7 @@ struct DungeonRules
     std::span<ControlRule const> controls = {};
     std::span<IgnoreRule const> ignores = {};
     std::span<TankSplitRule const> tankSplits = {};
+    std::span<KeepAuraRule const> keepAuras = {};
     SpecialSpotFinder specialSpot = nullptr;
 };
 
@@ -289,6 +299,11 @@ extern DungeonRules const RULES_LEGION_TRIAL_OF_VALOR;                  // 1648,
 extern DungeonRules const RULES_LEGION_THE_NIGHTHOLD;                   // 1530, legion-nh
 extern DungeonRules const RULES_LEGION_TOMB_OF_SARGERAS;                // 1676, legion-tos
 extern DungeonRules const RULES_LEGION_ANTORUS;                         // 1712, legion-ant
+
+// Cataclysm raids, files CataRules*.cpp.
+extern DungeonRules const RULES_CATA_TOFW;                              // 754, cata-tofw
+extern DungeonRules const RULES_CATA_BOT;                               // 671, cata-bot
+extern DungeonRules const RULES_CATA_BWD;                               // 669, cata-bwd
 
 DungeonRules const* GetDungeonRules(uint32 mapId);
 DungeonRules const* GetDungeonRules(std::string const& strategy);

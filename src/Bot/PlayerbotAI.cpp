@@ -2754,6 +2754,11 @@ static std::unordered_map<uint32, std::string> const& GetInstanceStrategies()
         {1530, "legion-nh"},   // The Nighthold
         {1676, "legion-tos"},  // Tomb of Sargeras
         {1712, "legion-ant"},  // Antorus, the Burning Throne
+
+        // DarkChaos: Cataclysm raid ports
+        {754, "cata-tofw"},    // Throne of the Four Winds
+        {671, "cata-bot"},     // The Bastion of Twilight
+        {669, "cata-bwd"},     // Blackwing Descent
     };
 
     return instanceStrategies;

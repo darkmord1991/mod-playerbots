@@ -136,6 +136,9 @@ ObjectGuid FindUseGuid(Player* bot);
 // The answer of the dungeon's own code.
 SpecialSpot FindSpecialSpot(Player* bot, SpecialSpot const& last);
 
+// A member carries an aura that must not end yet: see KeepAuraRule.
+bool IsDispelForbidden(Player* bot);
+
 // The other living members of the bot's group on its map.
 std::vector<Player*> GetOtherMembers(Player* bot);
 }  // namespace MopDungeonBots

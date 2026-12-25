@@ -9,6 +9,7 @@
 #include "AttackAction.h"
 #include "ChooseTargetActions.h"
 #include "Creature.h"
+#include "GenericSpellActions.h"
 #include "MopCommonActions.h"
 #include "MopCommonShared.h"
 #include "MovementActions.h"
@@ -77,6 +78,9 @@ float MopMovementMultiplier::GetValue(Action* action)
 
 float MopTargetMultiplier::GetValue(Action* action)
 {
+    if (dynamic_cast<CurePartyMemberAction*>(action) || dynamic_cast<CastCureSpellAction*>(action))
+        return IsDispelForbidden(bot) ? 0.0f : 1.0f;
+
     if (dynamic_cast<DpsAssistAction*>(action) || dynamic_cast<TankAssistAction*>(action))
         return AI_VALUE(ObjectGuid, "mop priority add").IsEmpty() ? 1.0f : 0.0f;
 

@@ -56,6 +56,8 @@ constexpr DungeonRules const* ALL_RULES[] = {
     &RULES_LEGION_VIOLET_HOLD_LEGION, &RULES_LEGION_RETURN_TO_KARAZHAN, &RULES_LEGION_CATHEDRAL_OF_ETERNAL_NIGHT,
     &RULES_LEGION_SEAT_OF_THE_TRIUMVIRATE, &RULES_LEGION_EMERALD_NIGHTMARE, &RULES_LEGION_TRIAL_OF_VALOR,
     &RULES_LEGION_THE_NIGHTHOLD, &RULES_LEGION_TOMB_OF_SARGERAS, &RULES_LEGION_ANTORUS,
+    // Cataclysm raids
+    &RULES_CATA_TOFW, &RULES_CATA_BOT, &RULES_CATA_BWD,
 };
 
 float ToRadians(float degrees) { return degrees * float(M_PI) / 180.0f; }
@@ -982,6 +984,31 @@ ObjectGuid FindTankSwapHeldBossGuid(Player* bot)
                         return boss->GetGUID();
 
     return ObjectGuid::Empty;
+}
+
+bool IsDispelForbidden(Player* bot)
+{
+    DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
+    if (!rules || rules->keepAuras.empty() || !bot->IsInCombat())
+        return false;
+
+    std::vector<Player*> members = GetOtherMembers(bot);
+    members.push_back(bot);
+    for (KeepAuraRule const& rule : rules->keepAuras)
+        for (Player* carrier : members)
+        {
+            if (!HasSpellAura(carrier, rule.aura))
+                continue;
+
+            int64 const gathered = std::count_if(members.begin(), members.end(), [carrier, &rule](Player* member)
+            {
+                return member->GetExactDist2d(carrier) <= rule.radius;
+            });
+            if (gathered < rule.members)
+                return true;
+        }
+
+    return false;
 }
 
 ObjectGuid FindUseGuid(Player* bot)
