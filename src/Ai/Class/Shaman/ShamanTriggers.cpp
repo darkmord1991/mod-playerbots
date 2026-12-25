@@ -128,6 +128,28 @@ bool SpiritWalkTrigger::IsActive()
     return false;
 }
 
+// Call of the Elements succeeds and costs nothing even if none of its totems can be cast (no totem item or relic, too
+// little mana). Such a slot stays empty: counting it would make the bot cast the call forever and never fight.
+static bool CanPlaceTotem(Player* bot, uint8 actionButtonId)
+{
+    ActionButton const* button = bot->GetActionButton(actionButtonId);
+    if (!button || button->GetType() != ACTION_BUTTON_SPELL)
+        return false;
+
+    SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(button->GetAction());
+    if (!spellInfo || !bot->HasSpell(spellInfo->Id) || bot->GetSpellHistory()->HasCooldown(spellInfo->Id))
+        return false;
+
+    if (int32(bot->GetPower(POWER_MANA)) < spellInfo->CalcPowerCost(bot, spellInfo->GetSchoolMask()))
+        return false;
+
+    for (uint32 category : spellInfo->TotemCategory)
+        if (category && !bot->HasItemTotemCategory(category))
+            return false;
+
+    return true;
+}
+
 // Checks if the bot knows Call of the Elements, and prevents the trigger firing if it doesn't.
 // Fires the trigger if at least 2 of the totem slots are empty or out of range.
 bool CallOfTheElementsTrigger::IsActive()
@@ -166,10 +188,10 @@ bool CallOfTheElementsTrigger::IsActive()
             continue;
         }
 
-        if ((slot == SUMMON_SLOT_TOTEM_EARTH && bot->HasSpell(SPELL_STONESKIN_TOTEM_RANK_1)) ||
-            (slot == SUMMON_SLOT_TOTEM_FIRE && bot->HasSpell(SPELL_SEARING_TOTEM_RANK_1)) ||
-            (slot == SUMMON_SLOT_TOTEM_WATER && bot->HasSpell(SPELL_HEALING_STREAM_TOTEM_RANK_1)) ||
-            (slot == SUMMON_SLOT_TOTEM_AIR && bot->HasSpell(SPELL_NATURE_RESISTANCE_TOTEM_RANK_1)))
+        if ((slot == SUMMON_SLOT_TOTEM_EARTH && CanPlaceTotem(bot, TOTEM_BAR_SLOT_EARTH)) ||
+            (slot == SUMMON_SLOT_TOTEM_FIRE && CanPlaceTotem(bot, TOTEM_BAR_SLOT_FIRE)) ||
+            (slot == SUMMON_SLOT_TOTEM_WATER && CanPlaceTotem(bot, TOTEM_BAR_SLOT_WATER)) ||
+            (slot == SUMMON_SLOT_TOTEM_AIR && CanPlaceTotem(bot, TOTEM_BAR_SLOT_AIR)))
         {
             emptyCount++;
         }
