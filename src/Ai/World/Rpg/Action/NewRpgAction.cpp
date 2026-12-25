@@ -673,6 +673,11 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
     if (UseQuestObject(data) || TalkForQuest(data))
         return true;
 
+    bool const pointGoal = DCQuestSpawnIndex::IsPointGoal(questId, bot->GetMapId(), data.objectiveIdx);
+    if (pointGoal && !data.lastReachPOI &&
+        bot->GetDistance2d(data.pos.GetPositionX(), data.pos.GetPositionY()) <= pointGoalReach)
+        data.lastReachPOI = getMSTime();
+
     if (bot->GetDistance(data.pos) > 10.0f && !data.lastReachPOI)
     {
         if (MoveFarTo(data.pos))
@@ -690,6 +695,10 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         data.lastReachPOI = getMSTime();
         return true;
     }
+
+    if (pointGoal && GetMSTimeDiffToNow(data.lastReachPOI) >= GetPointGoalStay(questId))
+        return CreditPointGoal(data);
+
     // stayed at this POI for more than 5 minutes
     if (GetMSTimeDiffToNow(data.lastReachPOI) >= poiStayTime)
     {
@@ -753,6 +762,82 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
 
     data.poiWanderAt = getMSTime();
     data.poiWanderPause = urand(poiWanderPauseMin, poiWanderPauseMax);
+    return true;
+}
+
+uint32 NewRpgDoQuestAction::GetPointGoalStay(uint32 questId) const
+{
+    // Always the same for a bot and a quest, so it needs no state; different from bot to bot.
+    return pointGoalStayMin + (bot->GetGUID().GetCounter() * 7919 + questId * 131) % pointGoalStayMin;
+}
+
+bool NewRpgDoQuestAction::CreditPointGoal(NewRpgInfo::DoQuest& data)
+{
+    uint32 const questId = data.questId;
+    int32 const objectiveIdx = data.objectiveIdx;
+    Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+
+    // The next objective, or the turn-in, gets its own point. Written before the credit: the end of the quest may give
+    // the bot another task, whose state then lies where `data` was.
+    data.pos = WorldPosition();
+    data.lastReachPOI = 0;
+    data.objectiveIdx = 0;
+
+    if (quest && GivePointGoal(quest, objectiveIdx))
+    {
+        LOG_DEBUG("playerbots", "[New RPG] {} got objective {} of quest {} at its map point", bot->GetName(),
+                  objectiveIdx, questId);
+        return true;
+    }
+
+    // No room for the item, or the core refused the credit: it would do so again.
+    botAI->lowPriorityQuest.insert(questId);
+    botAI->RecordQuestAbandoned(questId, QuestAbandonReason::NoProgress);
+    LOG_DEBUG("playerbots", "[New RPG] {} got no credit for objective {} of quest {} at its map point", bot->GetName(),
+              objectiveIdx, questId);
+    botAI->rpgInfo.ChangeToIdle();
+    return true;
+}
+
+bool NewRpgDoQuestAction::GivePointGoal(Quest const* quest, int32 objectiveIdx)
+{
+    // What is still missing; nothing once the quest is no longer open.
+    auto const missing = [&]() -> uint32
+    {
+        QuestStatusMap const& statusMap = bot->getQuestStatusMap();
+        auto const status = statusMap.find(quest->GetQuestId());
+        if (status == statusMap.end() || status->second.Status != QUEST_STATUS_INCOMPLETE)
+            return 0;
+
+        bool const isItem = objectiveIdx >= QUEST_OBJECTIVES_COUNT;
+        uint32 const i = isItem ? objectiveIdx - QUEST_OBJECTIVES_COUNT : objectiveIdx;
+        uint32 const required = isItem ? quest->RequiredItemCount[i] : quest->RequiredNpcOrGoCount[i];
+        uint32 const done = isItem ? status->second.ItemCount[i] : status->second.CreatureOrGOCount[i];
+        return required > done ? required - done : 0;
+    };
+
+    uint32 left = missing();
+    if (objectiveIdx >= QUEST_OBJECTIVES_COUNT)
+    {
+        if (left)
+            bot->AddItem(quest->RequiredItemId[objectiveIdx - QUEST_OBJECTIVES_COUNT], left);
+        return !missing();
+    }
+
+    int32 const target = quest->RequiredNpcOrGo[objectiveIdx];
+    while (left)
+    {
+        if (target > 0)
+            bot->KilledMonsterCredit(static_cast<uint32>(target));
+        else
+            bot->KillCreditGO(static_cast<uint32>(-target));
+
+        uint32 const now = missing();
+        if (now >= left)
+            return false;
+        left = now;
+    }
+
     return true;
 }
 

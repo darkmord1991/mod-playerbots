@@ -1895,6 +1895,20 @@ Playerbots.DCLevelAreas.QuestSpawnMaps = "750,751,861"
 # Default: "" (the DarkChaos live conf lists 13509,13529,13560,14131,14464,24467,27477,27487)
 Playerbots.DCLevelAreas.SkipQuests = ""
 
+# DCLevelAreas.PointCreditMaps: maps of QuestSpawnMaps where bots also take the quests with an objective that
+# nothing on the map stands for (an escort, a ride, a scripted event, an item made by a special spell). The bot
+# walks to the objective's point on the quest map, stays there one to two minutes and gets the credit without
+# playing the objective; the turn-in is as always. Never for daily, weekly, repeatable, seasonal, group, dungeon,
+# raid or battleground quests, nor for quests without such a point. Players are not affected. Read at startup.
+# Empty = off: bots skip these quests, and the quest chains behind them.
+# Default: ""
+Playerbots.DCLevelAreas.PointCreditMaps = ""
+
+# DCLevelAreas.PointCreditQuests: quests on those maps that get every objective with a map point this way, although
+# something stands for it: objects only a script can use, fights bots do not win. SkipQuests goes first.
+# Default: ""
+Playerbots.DCLevelAreas.PointCreditQuests = ""
+
 # DCLevelAreas.QuestPoiMapAlias: quest POIs stored for the stock map also count on its copy, as
 # "<copy map>:<stock map>,...". The copies keep the stock coordinates. 861 (The Molten Front) is not a
 # copy; its entry only lets its quests, filed under QuestSortID 616 (Hyjal, a map 1 zone), count as local.

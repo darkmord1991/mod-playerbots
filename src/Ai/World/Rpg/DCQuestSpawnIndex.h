@@ -30,11 +30,19 @@ inline constexpr int32 EXPLORE_OBJECTIVE_IDX = QUEST_OBJECTIVES_COUNT + QUEST_IT
 void Init();
 
 // False when the quest has a giver or turn-in on an indexed map but cannot be finished there: no turn-in is
-// spawned, or nothing spawned counts for one of its kill or object objectives. A quest GIVEN there is also
+// spawned, or nothing spawned counts for one of its kill or object objectives (unless that one is a point goal, see
+// IsPointGoal). A quest GIVEN there is also
 // unplayable when it is on Playerbots.DCLevelAreas.SkipQuests, when its QuestSortID is a zone of another map (a
 // battleground, dungeon, raid or another continent's city), or when it needs an item it does not hand out and
 // nothing on the map drops. True for any other quest or map.
 bool IsPlayable(uint32 questId, uint32 mapId);
+
+// True for an objective of a quest given on the map that nothing there stands for: its credit comes from a script, a
+// vehicle or a special spell, or its item from one of these. The bot spends a while at the objective's quest map point
+// and gets the credit there. Only on the maps of Playerbots.DCLevelAreas.PointCreditMaps, only for an objective with a
+// map point, and never for a daily, weekly, monthly, repeatable, seasonal, group, dungeon, raid or battleground quest.
+// The quests of Playerbots.DCLevelAreas.PointCreditQuests get all their objectives with a map point this way.
+bool IsPointGoal(uint32 questId, uint32 mapId, int32 objectiveIdx);
 
 // True for a quest on Playerbots.DCLevelAreas.SkipQuests. The list holds on every map: IsPlayable and
 // DCCraterQuestline::IsPlayable both ask here, so a bot neither takes such a quest nor works on one it carries.

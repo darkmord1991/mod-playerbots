@@ -856,6 +856,12 @@ bool PlayerbotAIConfig::Initialize()
     LoadList<std::vector<uint32>>(sConfigMgr->GetOption<std::string>("Playerbots.DCLevelAreas.SkipQuests", ""),
                                   DCSkipQuests);
     std::sort(DCSkipQuests.begin(), DCSkipQuests.end());  // DCQuestSpawnIndex::IsSkipped searches by halving
+    DCPointCreditMaps.clear();
+    LoadList<std::vector<uint32>>(
+        sConfigMgr->GetOption<std::string>("Playerbots.DCLevelAreas.PointCreditMaps", ""), DCPointCreditMaps);
+    DCPointCreditQuests.clear();
+    LoadList<std::vector<uint32>>(
+        sConfigMgr->GetOption<std::string>("Playerbots.DCLevelAreas.PointCreditQuests", ""), DCPointCreditQuests);
     DCQuestStatsDumpMinutes = sConfigMgr->GetOption<uint32>("Playerbots.DCQuestStats.DumpMinutes", 0);
     DeathKnightStartLevel = sConfigMgr->GetOption<uint32>("Playerbots.DeathKnightStartLevel", 55);
 

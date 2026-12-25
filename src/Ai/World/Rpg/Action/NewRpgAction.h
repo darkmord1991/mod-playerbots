@@ -141,7 +141,17 @@ protected:
     bool IsQuestTalker(Creature* creature, std::vector<DCQuestTalk::Talk> const& talks);
     Creature* FindQuestTalker(NewRpgInfo::DoQuest& data, std::vector<DCQuestTalk::Talk> const& talks);
 
+    // DarkChaos: an objective nothing on the map stands for is credited at its map point after a while
+    // (DCQuestSpawnIndex::IsPointGoal).
+    uint32 GetPointGoalStay(uint32 questId) const;
+    bool CreditPointGoal(NewRpgInfo::DoQuest& data);
+    bool GivePointGoal(Quest const* quest, int32 objectiveIdx);
+
     const uint32 poiStayTime = 5 * MINUTE * IN_MILLISECONDS;
+    // Point goals: this close to the point counts as there, since the point is the middle of an area and can lie on a
+    // slope, a roof or in a cave; the bot stays between the minimum and twice the minimum.
+    const float pointGoalReach = 30.0f;
+    const uint32 pointGoalStayMin = 1 * MINUTE * IN_MILLISECONDS;
     // At the POI the grind and loot strategies do the work; the bot stands this long between its short steps around
     // the point, each of which costs path searches.
     const uint32 poiWanderPauseMin = 4 * IN_MILLISECONDS;

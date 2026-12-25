@@ -193,11 +193,12 @@ bool IsSortedToAnotherMap(Quest const* quest, uint32 mapId, uint32 stockMapId)
     return area && area->mapid != mapId && area->mapid != stockMapId;
 }
 
-// The quest needs an item it does not hand out, and nothing on the map gives it. On 750/751 every such quest bots
-// took in the 2026-11-10 runs (28 of them) was never finished: crafted items, items from dungeons, raids or
-// battlegrounds, or items made by using a quest item.
-bool NeedsUnobtainableItem(Quest const* quest, std::unordered_set<uint32> const& mapItems)
+// The item objectives (one bit per objective index) whose item the quest does not hand out and nothing on the map
+// gives. On 750/751 every such quest bots took in the 2026-11-10 runs (28 of them) was never finished: crafted items,
+// items from dungeons, raids or battlegrounds, or items made by using a quest item.
+uint32 GetUnobtainableItems(Quest const* quest, std::unordered_set<uint32> const& mapItems)
 {
+    uint32 objectives = 0;
     for (uint32 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
     {
         uint32 const item = quest->RequiredItemId[i];
@@ -205,15 +206,40 @@ bool NeedsUnobtainableItem(Quest const* quest, std::unordered_set<uint32> const&
             continue;
 
         if (std::find(std::begin(quest->ItemDrop), std::end(quest->ItemDrop), item) == std::end(quest->ItemDrop))
-            return true;
+            objectives |= 1u << (QUEST_OBJECTIVES_COUNT + i);
     }
 
-    return false;
+    return objectives;
+}
+
+// The objectives (one bit per objective index) the quest has a map point for, on the map or on the one it was copied
+// from.
+uint32 GetObjectivesWithPoint(uint32 questId, uint32 mapId, uint32 stockMapId)
+{
+    QuestPOIVector const* points = sObjectMgr->GetQuestPOIVector(questId);
+    if (!points)
+        return 0;
+
+    uint32 objectives = 0;
+    for (QuestPOI const& point : *points)
+        if ((point.MapId == mapId || point.MapId == stockMapId) && !point.points.empty() &&
+            point.ObjectiveIndex >= 0 && point.ObjectiveIndex < DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX)
+            objectives |= 1u << point.ObjectiveIndex;
+
+    return objectives;
+}
+
+// The kinds of quest whose objectives may be credited at their map point, see DCQuestSpawnIndex::IsPointGoal.
+bool MayCreditAtPoint(Quest const* quest)
+{
+    return !quest->IsDailyOrWeekly() && !quest->IsMonthly() && !quest->IsRepeatable() && !quest->IsSeasonal() &&
+           !quest->GetType() && quest->GetSuggestedPlayers() < 2;
 }
 
 struct QuestSpawns
 {
     bool playable{true};
+    uint32 pointGoals{0};  // one bit per objective index, see DCQuestSpawnIndex::IsPointGoal
     SpawnList enders;
     std::array<SpawnList, QUEST_OBJECTIVES_COUNT> objectives;
 };
@@ -497,6 +523,11 @@ void Index::BuildMap(uint32 mapId)
     uint32 sortedElsewhere = 0;
     uint32 missingItem = 0;
 
+    std::vector<uint32> const& pointMaps = sPlayerbotAIConfig.DCPointCreditMaps;
+    std::vector<uint32> const& pointQuests = sPlayerbotAIConfig.DCPointCreditQuests;
+    bool const pointMap = std::find(pointMaps.begin(), pointMaps.end(), mapId) != pointMaps.end();
+    uint32 creditedAtPoint = 0;
+
     std::unordered_map<uint32, QuestSpawns>& byQuest = byMap[mapId];
     std::vector<uint32> unplayable;
     for (uint32 questId : quests)
@@ -514,6 +545,9 @@ void Index::BuildMap(uint32 mapId)
         if (spawns.enders.empty())
             spawns.playable = false;
 
+        uint32 const withPoint = pointMap && givenHere.count(questId) && MayCreditAtPoint(quest)
+                                     ? GetObjectivesWithPoint(questId, mapId, stockMapId)
+                                     : 0;
         for (uint32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
         {
             int32 const target = quest->RequiredNpcOrGo[i];
@@ -530,7 +564,12 @@ void Index::BuildMap(uint32 mapId)
             else
                 AppendSpawns(positions, goSpawns, static_cast<uint32>(-target));
 
-            if (positions.empty())
+            if (!positions.empty())
+                continue;
+
+            if (withPoint & (1u << i))
+                spawns.pointGoals |= 1u << i;
+            else if (positions.empty())
                 spawns.playable = false;
         }
 
@@ -547,15 +586,27 @@ void Index::BuildMap(uint32 mapId)
                 spawns.playable = false;
                 ++sortedElsewhere;
             }
-            else if (mapItems && NeedsUnobtainableItem(quest, *mapItems))
+            else if (uint32 const items = mapItems ? GetUnobtainableItems(quest, *mapItems) : 0)
             {
-                spawns.playable = false;
-                ++missingItem;
+                spawns.pointGoals |= items & withPoint;
+                if (items & ~withPoint)
+                {
+                    spawns.playable = false;
+                    ++missingItem;
+                }
             }
         }
 
+        if (spawns.playable && std::find(pointQuests.begin(), pointQuests.end(), questId) != pointQuests.end())
+            spawns.pointGoals |= withPoint;
+
         if (!spawns.playable)
+        {
+            spawns.pointGoals = 0;
             unplayable.push_back(questId);
+        }
+        else if (spawns.pointGoals)
+            ++creditedAtPoint;
     }
 
     std::sort(unplayable.begin(), unplayable.end());
@@ -569,6 +620,9 @@ void Index::BuildMap(uint32 mapId)
              mapId, byQuest.size(), unplayable.size(), skipped, sortedElsewhere, missingItem,
              mapItems ? "" : "; item check off", itemPositionsByMap[mapId].size(),
              unplayable.empty() ? "" : " - bots skip them: ", sample);
+    if (pointMap)
+        LOG_INFO("playerbots", "DC quest spawn index: map {}: {} quests with objectives credited at their map point",
+                 mapId, creditedAtPoint);
 }
 
 Index const& GetIndex()
@@ -794,6 +848,15 @@ std::vector<WorldPosition> DCQuestSpawnIndex::GetItemSourcePositions(uint32 item
 
     auto const item = map->second.find(itemId);
     return item != map->second.end() ? InSight(item->second, phaseMask) : std::vector<WorldPosition>{};
+}
+
+bool DCQuestSpawnIndex::IsPointGoal(uint32 questId, uint32 mapId, int32 objectiveIdx)
+{
+    if (sPlayerbotAIConfig.DCPointCreditMaps.empty() || objectiveIdx < 0 || objectiveIdx >= EXPLORE_OBJECTIVE_IDX)
+        return false;
+
+    QuestSpawns const* quest = FindQuest(questId, mapId);
+    return quest && (quest->pointGoals & (1u << objectiveIdx));
 }
 
 bool DCQuestSpawnIndex::IsSkipped(uint32 questId)

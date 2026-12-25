@@ -462,6 +462,10 @@ public:
     std::map<uint32, uint32> DCQuestPoiMapAlias;
     // Quests given on those maps that bots never take (scripted, elite or item-use mechanics they cannot do).
     std::vector<uint32> DCSkipQuests;
+    // Maps where an objective nothing stands for is credited at its quest map point, and quests that get all their
+    // objectives that way; see DCQuestSpawnIndex::IsPointGoal.
+    std::vector<uint32> DCPointCreditMaps;
+    std::vector<uint32> DCPointCreditQuests;
     // Minutes between automatic writes of playerbots_quest_stats.json; 0 = only on `rndbot questdump`.
     uint32 DCQuestStatsDumpMinutes;
 
