@@ -175,7 +175,8 @@ protected:
     // the bot may ask the same creatures again, and how many menus deep an option may stand.
     const uint8 questTalkMaxFailures = 3;
     const uint32 questTalkRestartGap = 30 * IN_MILLISECONDS;
-    const uint32 questTalkMenuDepth = 3;
+    // The longest talk of a quest has nine menus before the one with the answer.
+    const uint32 questTalkMenuDepth = 10;
     // How long a bot waits at a quest giver for the quest before giving up on it.
     const uint32 pickUpStayTime = 30 * IN_MILLISECONDS;
 };

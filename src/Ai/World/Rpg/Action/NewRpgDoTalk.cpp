@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <list>
+#include <optional>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "Creature.h"
@@ -32,21 +35,29 @@
 
 namespace
 {
-// True when an option of `menuId` opens `target`, directly or through at most `depth` further menus.
-bool LeadsToMenu(uint32 menuId, uint32 target, uint32 depth)
+// How many options lie between `menuId` and `target`, nothing when it takes more than `limit`.
+std::optional<uint32> StepsToMenu(uint32 menuId, uint32 target, uint32 limit)
 {
-    if (!menuId)
-        return false;
-
-    GossipMenuItemsMapBounds const bounds = sObjectMgr->GetGossipMenuItemsMapBounds(menuId);
-    for (auto itr = bounds.first; itr != bounds.second; ++itr)
+    std::unordered_set<uint32> seen{menuId};
+    std::vector<uint32> menus{menuId};
+    for (uint32 steps = 0; steps <= limit && !menus.empty(); ++steps)
     {
-        uint32 const next = itr->second.ActionMenuID;
-        if (next && next != menuId && (next == target || (depth && LeadsToMenu(next, target, depth - 1))))
-            return true;
+        std::vector<uint32> next;
+        for (uint32 const menu : menus)
+        {
+            if (menu == target)
+                return steps;
+
+            GossipMenuItemsMapBounds const bounds = sObjectMgr->GetGossipMenuItemsMapBounds(menu);
+            for (auto itr = bounds.first; itr != bounds.second; ++itr)
+                if (itr->second.ActionMenuID && seen.insert(itr->second.ActionMenuID).second)
+                    next.push_back(itr->second.ActionMenuID);
+        }
+
+        menus = std::move(next);
     }
 
-    return false;
+    return std::nullopt;
 }
 
 // An option a bot may choose: no code to type in and nothing to pay.
@@ -280,27 +291,28 @@ void NewRpgDoQuestAction::TalkTo(Creature* talker, DCQuestTalk::Talk const& talk
             return;
         }
 
-        bool found = false;
-        uint32 next = 0;
+        // The shortest way: a talk can lead back to where it began.
+        std::optional<uint32> next;
+        uint32 fewest = 0;
         for (auto const& [optionId, item] : menu.GetMenuItems())
         {
             GossipMenuItemData const* itemData = menu.GetItemData(optionId);
-            if (!itemData || !IsFreeOption(item) || itemData->GossipActionMenuId == menu.GetMenuId())
+            if (!itemData || !itemData->GossipActionMenuId || !IsFreeOption(item))
                 continue;
 
-            if (itemData->GossipActionMenuId != talk.menuId &&
-                !LeadsToMenu(itemData->GossipActionMenuId, talk.menuId, questTalkMenuDepth))
+            std::optional<uint32> const steps =
+                StepsToMenu(itemData->GossipActionMenuId, talk.menuId, questTalkMenuDepth);
+            if (!steps || (next && *steps >= fewest))
                 continue;
 
             next = optionId;
-            found = true;
-            break;
+            fewest = *steps;
         }
 
-        if (!found)
+        if (!next)
             return;
 
-        choose(next);
+        choose(*next);
     }
 }
 
