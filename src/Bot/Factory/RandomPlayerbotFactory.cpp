@@ -630,6 +630,8 @@ uint32 RandomPlayerbotFactory::CalculateAvailableCharsPerAccount()
 // RNDbot account but never logs in again, so the pool is sized for those characters on top of the
 // target. Without that every retirement shrank the usable pool until bot_count re-rolled above it and
 // AddRandomBots logged "Can't log-in all the requested bots" every ten seconds.
+// The pool is sized only here, at startup, but bots retire while the server runs (about 20 a day at
+// 6,000 bots). The spares replace those until the next startup.
 uint32 RandomPlayerbotFactory::CalculateNeededRndBotAccounts()
 {
     if (sPlayerbotAIConfig.MaxRandomBots == 0)
@@ -638,7 +640,11 @@ uint32 RandomPlayerbotFactory::CalculateNeededRndBotAccounts()
     // Determine divisor based on Death Knight availability and requested A&H faction ratio
     int divisor = CalculateAvailableCharsPerAccount();
 
+    // One spare character per this many bots: 240 at 6,000 bots, none on a small server
+    constexpr int botsPerSpare = 25;
+
     int maxBots = sPlayerbotAIConfig.MaxRandomBots;
+    maxBots += maxBots / botsPerSpare;
     maxBots += CountRetiredRandomBots();
 
     // Result is rounded up for maxBots not cleanly divisible by the divisor
