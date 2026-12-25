@@ -431,7 +431,9 @@ CastCreateFirestoneAction::CastCreateFirestoneAction(PlayerbotAI* botAI)
 
 bool CastCreateFirestoneAction::Execute(Event /*event*/)
 {
-    for (uint32 spellId : firestoneSpellIds)
+    // The highest rank the bot knows. The list ends at level 80; the ranks above it follow in the same chain.
+    for (uint32 spellId = sSpellMgr->GetLastSpellInChain(firestoneSpellIds.back()); spellId;
+         spellId = sSpellMgr->GetPrevSpellInChain(spellId))
     {
         if (bot->HasSpell(spellId))
             return botAI->CastSpell(spellId, bot);

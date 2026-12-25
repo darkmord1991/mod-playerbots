@@ -27,7 +27,8 @@ static const std::vector<uint32> soulstoneItemIds = {
     16895,  // Greater Soulstone
     16896,  // Major Soulstone
     22116,  // Master Soulstone
-    36895   // Demonic Soulstone
+    36895,  // Demonic Soulstone
+    423008  // Dread Soulstone (DarkChaos, level 81)
 };
 
 uint32 GetSoulstoneCount(Player* bot)
@@ -248,7 +249,8 @@ bool RainOfFireChannelCheckTrigger::IsActive()
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
         // Only trigger if the spell being channeled is Rain of Fire
-        if (RAIN_OF_FIRE_SPELL_IDS.count(spell->m_spellInfo->Id))
+        // The list ends at level 80, so a rank is looked up by the first rank of its chain.
+        if (RAIN_OF_FIRE_SPELL_IDS.count(sSpellMgr->GetFirstSpellInChain(spell->m_spellInfo->Id)))
             return !HasEnoughAoeTargets(botAI, bot->GetPosition(), sPlayerbotAIConfig.SightDistance, minEnemies);
     }
 

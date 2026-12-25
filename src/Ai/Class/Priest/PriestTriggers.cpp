@@ -71,7 +71,8 @@ bool MindSearChannelCheckTrigger::IsActive()
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
         // Only trigger if the spell being channeled is Mind Sear
-        if (MIND_SEAR_SPELL_IDS.count(spell->m_spellInfo->Id))
+        // The list ends at level 80, so a rank is looked up by the first rank of its chain.
+        if (MIND_SEAR_SPELL_IDS.count(sSpellMgr->GetFirstSpellInChain(spell->m_spellInfo->Id)))
             return !HasEnoughAoeTargets(botAI, bot->GetPosition(), sPlayerbotAIConfig.SightDistance, minEnemies);
     }
 

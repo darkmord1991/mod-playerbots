@@ -109,18 +109,12 @@ bool HurricaneChannelCheckTrigger::IsActive()
 {
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
     {
-        if (!HURRICANE_SPELL_IDS.count(spell->m_spellInfo->Id))
+        // The list ends at level 80, so a rank is looked up by the first rank of its chain.
+        if (!HURRICANE_SPELL_IDS.count(sSpellMgr->GetFirstSpellInChain(spell->m_spellInfo->Id)))
             return false;
 
         // Find this bot's own Hurricane DynamicObject
-        DynamicObject* dynObj = nullptr;
-        for (uint32 spellId : HURRICANE_SPELL_IDS)
-        {
-            dynObj = bot->GetDynObject(spellId);
-            if (dynObj)
-                break;
-        }
-
+        DynamicObject* dynObj = bot->GetDynObject(spell->m_spellInfo->Id);
         if (!dynObj)
             return false;
 

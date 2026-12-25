@@ -162,8 +162,9 @@ const std::set<uint32> VolleyChannelCheckTrigger::VOLLEY_SPELL_IDS =
 
 bool VolleyChannelCheckTrigger::IsActive()
 {
+    // The list ends at level 80, so a rank is looked up by the first rank of its chain.
     if (Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
-        spell && VOLLEY_SPELL_IDS.count(spell->m_spellInfo->Id))
+        spell && VOLLEY_SPELL_IDS.count(sSpellMgr->GetFirstSpellInChain(spell->m_spellInfo->Id)))
     {
         return !HasEnoughAoeTargets(botAI, bot->GetPosition(), sPlayerbotAIConfig.SightDistance, minEnemies);
     }

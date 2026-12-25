@@ -89,17 +89,10 @@ bool CastLavaBurstAction::isUseful()
     if (!target)
         return false;
 
-    static const uint32 FLAME_SHOCK_SPELL_IDS[] =
-        {8050, 8052, 8053, 10447, 10448, 29228, 25457, 49232, 49233};
-
-    ObjectGuid botGuid = bot->GetGUID();
-    for (uint32 spellId : FLAME_SHOCK_SPELL_IDS)
-    {
-        if (target->HasAura(spellId, botGuid))
-            return true;
-    }
-
-    return false;
+    // By family flag, not by id: a list of ids misses every rank above level 80
+    constexpr uint32 FLAME_SHOCK_FAMILY_FLAG = 0x10000000;
+    return target->GetAuraEffect(SPELL_AURA_PERIODIC_DAMAGE, SPELLFAMILY_SHAMAN, FLAME_SHOCK_FAMILY_FLAG, 0, 0,
+                                 bot->GetGUID()) != nullptr;
 }
 
 // Logic for making a guardian (spirit wolf) use a spell (spirit walk)
