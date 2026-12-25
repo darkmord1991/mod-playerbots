@@ -6477,6 +6477,17 @@ std::string const PlayerbotAI::HandleRemoteCommand(std::string const command)
             << data.lastMoveShort.GetOrientation();
         return out.str();
     }
+    else if (command == "combat")
+    {
+        // Who keeps this bot in combat: every reference, also those to creatures the bot cannot attack.
+        std::ostringstream out;
+        out << (bot->IsInCombat() ? "in combat" : "not in combat");
+        for (auto const& [guid, ref] : bot->GetCombatManager().GetPvECombatRefs())
+            if (Unit* other = ref->GetOther(bot))
+                out << " | " << other->GetName() << " (" << other->GetEntry() << ") " << other->GetHealthPct() << "% "
+                    << bot->GetDistance(other) << "yd" << (ref->IsSuppressedFor(bot) ? " suppressed" : "");
+        return out.str();
+    }
     else if (command == "target")
     {
         Unit* target = *GetAiObjectContext()->GetValue<Unit*>("current target");
