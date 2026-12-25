@@ -85,8 +85,11 @@ protected:
     // A POI stored for the stock map counts on its DarkChaos copy (Playerbots.DCLevelAreas.QuestPoiMapAlias).
     bool IsPoiOnBotMap(uint32 poiMapId) const;
     // The centres of the area triggers on the bot's map, within POI range, that give the quest's open objectives
-    // (DCQuestSpawnIndex::GetQuestTriggers). Returns the kill objectives given that way, one bit each.
-    uint32 AddQuestTriggerPois(Quest const* quest, QuestStatusData const& status, std::vector<POIInfo>& poiInfo);
+    // (DCQuestSpawnIndex::GetQuestTriggers), and the creatures that give its event (DCQuestTalk). With `anyDistance`
+    // an objective without one in range gets the nearest on the map. Returns the kill objectives given that way, one
+    // bit each.
+    uint32 AddQuestTriggerPois(Quest const* quest, QuestStatusData const& status, std::vector<POIInfo>& poiInfo,
+                               bool anyDistance);
     // The bot's zone, or the zone of the land around it: a cave with a map of its own (AreaTable 6001-6046) is a
     // zone without a parent, while the quest points above it, on the surface, lie in the surrounding zone.
     bool IsInBotZone(uint32 zoneId) const;

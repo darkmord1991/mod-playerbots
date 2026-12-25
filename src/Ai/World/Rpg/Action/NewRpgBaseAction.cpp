@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <utility>
 
 namespace
@@ -859,7 +860,7 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
     // credits. Upstream never went there, so bots took such quests (The Fargodeep Mine 179 times in one run) and
     // finished none. The trigger itself is the point, at its height; the POIs of such a kill objective only show
     // the area around it (as in SquidBots, Zyth45's CoA fork: CoaWorldQuestTravel.cpp).
-    uint32 const triggerObjectives = AddQuestTriggerPois(quest, q_status, poiInfo);
+    uint32 const triggerObjectives = AddQuestTriggerPois(quest, q_status, poiInfo, false);
     auto const givenByTrigger = [triggerObjectives](int32 idx)
     { return idx < QUEST_OBJECTIVES_COUNT && (triggerObjectives & (1u << idx)); };
     incompleteObjectiveIdx.erase(
@@ -1503,7 +1504,11 @@ bool NewRpgBaseAction::GetDCQuestSpawnPos(Quest const* quest, std::vector<POIInf
         return false;
 
     // Area triggers too, for a quest with no POI. A kill objective a trigger gives is done there, not at its spawns.
-    uint32 const triggerObjectives = AddQuestTriggerPois(quest, status->second, poiInfo);
+    // As for the spawns, the nearest on the map when none is in range, on the maps this index is for: the place to
+    // look at of Strange Sources lies 2,450 yd from its giver, and bots kept the quest without ever going there.
+    std::vector<uint32> const& ownMaps = sPlayerbotAIConfig.DCQuestSpawnMaps;
+    uint32 const triggerObjectives = AddQuestTriggerPois(
+        quest, status->second, poiInfo, std::find(ownMaps.begin(), ownMaps.end(), mapId) != ownMaps.end());
     for (uint32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
     {
         if (!quest->RequiredNpcOrGo[i] || status->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i] ||
@@ -1538,9 +1543,26 @@ bool NewRpgBaseAction::IsPoiOnBotMap(uint32 poiMapId) const
 }
 
 uint32 NewRpgBaseAction::AddQuestTriggerPois(Quest const* quest, QuestStatusData const& status,
-                                             std::vector<POIInfo>& poiInfo)
+                                             std::vector<POIInfo>& poiInfo, bool anyDistance)
 {
-    uint32 givenByTrigger = 0;
+    uint32 inRange = 0;                                     // the objectives with a place in range, one bit each
+    std::map<int32, std::pair<float, POIInfo>> outOfRange;  // objective -> its nearest place beyond, and how far
+    auto const addPlace = [&](POIInfo const& place)
+    {
+        float const distance = bot->GetDistance2d(place.pos.x, place.pos.y);
+        if (distance < 1500.0f)
+        {
+            poiInfo.push_back(place);
+            inRange |= 1u << place.objectiveIdx;
+        }
+        else if (anyDistance)
+        {
+            auto const known = outOfRange.try_emplace(place.objectiveIdx, distance, place).first;
+            if (distance < known->second.first)
+                known->second = {distance, place};
+        }
+    };
+
     for (DCQuestSpawnIndex::QuestTrigger const& questTrigger : DCQuestSpawnIndex::GetQuestTriggers(quest->GetQuestId()))
     {
         int32 const idx = questTrigger.objectiveIdx;
@@ -1551,24 +1573,27 @@ uint32 NewRpgBaseAction::AddQuestTriggerPois(Quest const* quest, QuestStatusData
             continue;
 
         AreaTrigger const* trigger = sObjectMgr->GetAreaTrigger(questTrigger.triggerId);
-        if (!trigger || trigger->map != bot->GetMapId() || bot->GetDistance2d(trigger->x, trigger->y) >= 1500.0f)
-            continue;
-
-        poiInfo.push_back({{trigger->x, trigger->y}, idx, trigger->z, questTrigger.triggerId});
-        if (idx != DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX)
-            givenByTrigger |= 1u << idx;
+        if (trigger && trigger->map == bot->GetMapId())
+            addPlace({{trigger->x, trigger->y}, idx, trigger->z, questTrigger.triggerId});
     }
 
-    // A creature's gossip can give the event as well (DCQuestTalk).
+    // A creature can give the event as well, by its gossip or to whoever walks up to it (DCQuestTalk).
     if (quest->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) && !status.Explored)
         for (WorldPosition const& pos :
-             DCQuestTalk::GetQuestTalkPositions(quest->GetQuestId(), bot->GetMapId(), bot->GetPhaseMask()))
-            if (bot->GetDistance2d(pos.GetPositionX(), pos.GetPositionY()) < 1500.0f)
-                poiInfo.push_back({{pos.GetPositionX(), pos.GetPositionY()},
-                                   DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX,
-                                   pos.GetPositionZ()});
+             DCQuestTalk::GetQuestTalkPositions(quest->GetQuestId(), bot->GetMapId(),
+                                                DCQuestSpawnIndex::GetQuestPhaseMask(bot)))
+            addPlace({{pos.GetPositionX(), pos.GetPositionY()},
+                      DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX,
+                      pos.GetPositionZ()});
 
-    return givenByTrigger;
+    for (auto const& [idx, place] : outOfRange)
+        if (!(inRange & (1u << idx)))
+        {
+            poiInfo.push_back(place.second);
+            inRange |= 1u << idx;
+        }
+
+    return inRange & ~(1u << DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX);
 }
 
 bool NewRpgBaseAction::IsInBotZone(uint32 zoneId) const
