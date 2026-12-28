@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "Creature.h"
+#include "Group.h"
 #include "InstanceScript.h"
 #include "MopCommonShared.h"
 #include "ObjectAccessor.h"
@@ -32,7 +33,7 @@
 //   hit 3 yd in a line. The Prime Subjects are for the second tank, they have 7.5 million health.
 // - Chimaeron: the Massacre leaves everybody at 1 health if Finkle's machine runs; the rest is up to the healers.
 // - Atramedes: the discs of the Sonar Pulse make 6 of 100 sound a second. The flame that follows a player while he
-//   flies does no damage in this port.
+//   flies does no damage in this port. The script strikes a shield for the raid when somebody has 80.
 // - Nefarian: the bone warriors have 35 million health, hit weakly and leave after 10 s in this port. Electrocute (53 %
 //   for everybody at every tenth of his health) cannot be avoided.
 namespace MopDungeonBots
@@ -42,6 +43,7 @@ namespace
 enum BlackwingDescentIds : uint32
 {
     DATA_BWD_MAGMAW = 0,                        // GetBossState of the instance script
+    DATA_BWD_ATRAMEDES = 3,
     DATA_BWD_MALORIAK = 4,
     DATA_BWD_NEFARIANS_END = 5,
 
@@ -295,6 +297,52 @@ SpecialSpot FindMaloriakSpot(Player* bot, Creature* maloriak)
                              middle + (side < 0.0f ? -1.0f : 1.0f) * (BLAST_OUTSIDE + 0.1f))};
 }
 
+// Atramedes
+
+Position const HALL_MIDDLE = {130.0f, -225.5f, 75.5f};
+constexpr float AIR_HEIGHT = 12.0f;             // he hangs 38 yd above the hall
+constexpr float AIR_PLACE_DISTANCE = 12.0f;
+constexpr float AIR_PLACE_SLACK = 2.0f;
+
+// He flies for 31 s and drops a bomb on every player every 3 s: 14 % and 20 of 100 sound for all within 6 yd. Those who
+// stand together below him get the bombs of all of them, and at 100 sound Devastation hits everybody twice a second. So
+// each has a place of its own, on rings round the middle of the hall: 1, 6, 12 and 18 places, all 12 yd apart. The dead
+// keep theirs, or everybody would change places with each death.
+SpecialSpot FindAtramedesSpot(Player* bot, Creature* atramedes)
+{
+    Group* group = bot->GetGroup();
+    if (!group || atramedes->GetPositionZ() - bot->GetPositionZ() < AIR_HEIGHT)
+        return {};
+
+    // The healers in the middle, from where they reach everybody.
+    std::vector<std::pair<bool, ObjectGuid>> members;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        if (Player* member = ref->GetSource())
+            members.emplace_back(GetRole(member) != ROLE_HEALER, member->GetGUID());
+
+    std::sort(members.begin(), members.end());
+    auto const own = std::find_if(members.begin(), members.end(), [bot](std::pair<bool, ObjectGuid> const& member)
+    {
+        return member.second == bot->GetGUID();
+    });
+
+    uint32 place = std::distance(members.begin(), own);
+    Position spot = HALL_MIDDLE;
+    if (place)
+    {
+        uint32 ring = 1;
+        for (--place; place >= ring * 6; ++ring)
+            place -= ring * 6;
+
+        spot = GetPointAt(HALL_MIDDLE, ring * AIR_PLACE_DISTANCE, 2.0f * float(M_PI) * place / (ring * 6));
+    }
+
+    if (bot->GetExactDist2d(&spot) < AIR_PLACE_SLACK)
+        return StayInPlace(bot);
+
+    return {true, spot};
+}
+
 // Nefarian
 
 // The platform is a lift, and the raid counts as flying on it: every way there is a straight line at this height. The
@@ -447,6 +495,12 @@ SpecialSpot FindBlackwingDescentSpot(Player* bot, SpecialSpot const& /*last*/)
 
     if (instance->GetBossState(DATA_BWD_MAGMAW) == IN_PROGRESS)
         return FindMagmawSpot(bot);
+
+    if (instance->GetBossState(DATA_BWD_ATRAMEDES) == IN_PROGRESS)
+    {
+        Creature* atramedes = FindEngagedBoss(bot, NPC_BWD_ATRAMEDES);
+        return atramedes ? FindAtramedesSpot(bot, atramedes) : SpecialSpot();
+    }
 
     if (instance->GetBossState(DATA_BWD_MALORIAK) == IN_PROGRESS)
     {

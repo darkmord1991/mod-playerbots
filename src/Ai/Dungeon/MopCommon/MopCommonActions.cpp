@@ -27,6 +27,7 @@ constexpr float USE_DISTANCE = 4.0f;
 // A steered creature that gets free in less time than this leaves the boss to the others.
 constexpr int32 STEER_LAST_TAUNT_MS = 3000;
 constexpr uint32 LOOSE_STEP_PAUSE_MS = 8000;
+constexpr float FLIGHT_LAST_STEP = 0.5f;
 
 std::string GetTauntSpell(Player* bot)
 {
@@ -60,10 +61,19 @@ bool MopMovementAction::FlyTo(Position const& spot)
                         MovementPriority::MOVEMENT_FORCED))
         return false;
 
+    // MovePoint looks for a way over the path mesh even with generatePath = false. Under a lift the mesh lies on the floor
+    // far below, and that way led down through the platform. A path of three points or more is taken as it is, also after
+    // a stop: with two points left the core would search again, so the last two lie close together.
+    G3D::Vector3 const from(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+    G3D::Vector3 const to(spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ());
+    G3D::Vector3 const way = to - from;
+    float const distance = way.length();
+    if (distance < 2.0f * FLIGHT_LAST_STEP)
+        return false;
+
     MotionMaster* motion = bot->GetMotionMaster();
     motion->Clear();
-    motion->MovePoint(0, spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ(), FORCED_MOVEMENT_NONE, 0.0f,
-                      0.0f, false, false);
+    motion->MovePointByPath(0, {from, to - way * (FLIGHT_LAST_STEP / distance), to});
     AI_VALUE(LastMovement&, "last movement")
         .Set(bot->GetMapId(), spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ(), bot->GetOrientation(),
              MovementPriority::MOVEMENT_FORCED);
