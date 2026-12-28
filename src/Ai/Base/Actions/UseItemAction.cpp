@@ -15,9 +15,53 @@
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
 #include "ServerFacade.h"
+#include <algorithm>
 
 static constexpr uint32 SPELL_LEARNING_1 = 483;
 static constexpr uint32 SPELL_LEARNING_2 = 55884;
+
+// Potions, healthstones and trinkets while shooting or moving: ported from SquidBots (Zyth45/mod-playerbots 64886324
+// and 4cbcc2ff), idea by ArkosLUL (mod-playerbots/mod-playerbots #3175).
+namespace
+{
+    // A cast, a channel (bandages), or an aura that ends when its bearer moves or stands up (food and drink).
+    bool IsSpoiltByMoving(SpellInfo const* spellInfo)
+    {
+        constexpr uint32 ENDS_ON_MOVE =
+            AURA_INTERRUPT_FLAG_MOVE | AURA_INTERRUPT_FLAG_NOT_SEATED | AURA_INTERRUPT_FLAG_TURNING;
+
+        return spellInfo->IsChanneled() || spellInfo->CalcCastTime() > 0 ||
+               (spellInfo->AuraInterruptFlags & ENDS_ON_MOVE) != 0;
+    }
+
+    // Only a consumable with instant spells works on the move. For every other item the bot stops first.
+    // DarkChaos: also for every meal, ale included (its spell has no such aura), because the bot does nothing until
+    // the meal ends.
+    bool MustStandStillFor(ItemTemplate const* proto)
+    {
+        uint32 const category = proto->Spells[0].SpellCategory;
+        if (proto->Class != ITEM_CLASS_CONSUMABLE || category == SPELL_CATEGORY_FOOD ||
+            category == SPELL_CATEGORY_DRINK)
+        {
+            return true;
+        }
+
+        bool hasInstantSpell = false;
+        for (uint8 i = 0; i < MAX_ITEM_PROTO_SPELLS; ++i)
+        {
+            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(std::max<int32>(proto->Spells[i].SpellId, 0));
+            if (!spellInfo)
+                continue;
+
+            if (IsSpoiltByMoving(spellInfo))
+                return true;
+
+            hasInstantSpell = true;
+        }
+
+        return !hasInstantSpell;
+    }
+}
 
 bool UseItemAction::Execute(Event event)
 {
@@ -155,7 +199,8 @@ bool UseItemAction::UseItem(Item* item, ObjectGuid goGuid, Item* itemTarget, Uni
     if (bot->CanUseItem(item) != EQUIP_ERR_OK)
         return false;
 
-    if (bot->IsNonMeleeSpellCast(false))
+    // Without the autorepeat slot: Auto Shot and the Shoot of a wand stay in it between two shots.
+    if (bot->IsNonMeleeSpellCast(false, false, true))
         return false;
 
     uint8 bagIndex = item->GetBagSlot();
@@ -304,14 +349,17 @@ bool UseItemAction::UseItem(Item* item, ObjectGuid goGuid, Item* itemTarget, Uni
         }
     }
 
-    bot->ClearUnitState(UNIT_STATE_CHASE);
-    bot->ClearUnitState(UNIT_STATE_FOLLOW);
-
-    if (bot->isMoving())
+    if (!bot->isMoving() || MustStandStillFor(itemProto))
     {
-        bot->StopMoving();
-        botAI->SetNextCheckDelay(sPlayerbotAIConfig.GlobalCoolDown);
-        return false;
+        bot->ClearUnitState(UNIT_STATE_CHASE);
+        bot->ClearUnitState(UNIT_STATE_FOLLOW);
+
+        if (bot->isMoving())
+        {
+            bot->StopMoving();
+            botAI->SetNextCheckDelay(sPlayerbotAIConfig.GlobalCoolDown);
+            return false;
+        }
     }
 
     for (uint8 i = 0; i < MAX_ITEM_PROTO_SPELLS; i++)
