@@ -90,6 +90,9 @@ protected:
     // bit each.
     uint32 AddQuestTriggerPois(Quest const* quest, QuestStatusData const& status, std::vector<POIInfo>& poiInfo,
                                bool anyDistance);
+    // Finds the nearest giver on the map with a quest for the bot and remembers it in availablePickUp*. For a bot
+    // without a quest to work on where it is: it met a giver only by chance.
+    bool FindQuestToPickUp();
     // The bot's zone, or the zone of the land around it: a cave with a map of its own (AreaTable 6001-6046) is a
     // zone without a parent, while the quest points above it, on the surface, lie in the surrounding zone.
     bool IsInBotZone(uint32 zoneId) const;
@@ -98,6 +101,9 @@ protected:
     // so the search does not run twice in one status change.
     WorldPosition availableGrindPos;
     WorldPosition availableCampPos;
+    uint32 availablePickUpQuest{0};
+    WorldPosition availablePickUpPos;
+    NewRpgInfo::SelectionFailure pickUpSelectionFailure;
 
     // The finished quest RandomChangeStatus chose last for being finished. It does not choose it twice in a row.
     uint32 lastTurnInQuest{0};
@@ -135,6 +141,9 @@ protected:
     const uint32 questGiverRetryGap = 5 * IN_MILLISECONDS;
     // DarkChaos: a log that stayed full after a clean-up is not walked again sooner than this.
     const uint32 questLogOrganizeGap = 30 * IN_MILLISECONDS;
+    // How far (2D) a bot without a quest to work on walks to a giver, as far as to a camp.
+    const float questGiverSearchRange = 2500.0f;
+    const float questGiverSearchRangeNewcomer = 500.0f;  // up to level 5
     // A turn-in spawn this close (2D) to a turn-in point is where the bot goes, at the spawn's height.
     const float turnInSpawnRadius = 60.0f;
     // An objective target spawn this close (2D) to an objective point, standing more than objectiveHeightGap off

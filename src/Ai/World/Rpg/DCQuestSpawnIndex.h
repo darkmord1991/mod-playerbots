@@ -7,6 +7,7 @@
 #ifndef PLAYERBOTS_DCQUESTSPAWNINDEX_H
 #define PLAYERBOTS_DCQUESTSPAWNINDEX_H
 
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -74,6 +75,13 @@ uint32 GetFightLevel(Quest const* quest, uint32 mapId, TeamId teamId, QuestStatu
 // it (2D); nullptr otherwise. Unlike the rest of the index this covers every map: the ground height at a turn-in
 // point is the top surface, and a turn-in in a cave, a cellar or a building under a hill stands far below it.
 WorldPosition const* FindEnderNear(uint32 questId, uint32 mapId, uint32 phaseMask, float x, float y, float radius);
+
+// The spawn on the map nearest to (x, y), within `radius` yards (2D), that gives a quest `accept` says yes to: a
+// creature that is not hostile to the team, or an object to click. `questId` is set to that quest. nullptr when there
+// is none. Covers every map. Quests with a minimum level above `level` are left out; `accept` is asked about the
+// others, from the nearest giver outwards, up to the first yes.
+WorldPosition const* FindStarterNear(uint32 mapId, uint32 phaseMask, TeamId teamId, uint8 level, float x, float y,
+                                     float radius, std::function<bool(uint32)> const& accept, uint32& questId);
 
 // The spawn on the map nearest to (x, y), within `radius` yards (2D), of something that counts for the quest's
 // objective `objectiveIdx`: for a kill or object objective the creature or object and the creatures that

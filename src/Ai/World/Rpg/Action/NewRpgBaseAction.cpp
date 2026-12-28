@@ -1143,6 +1143,14 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
         }
         case RPG_DO_QUEST:
         {
+            // CheckRpgStatusAvailable found no quest to work on, but a giver with one.
+            if (Quest const* pickUp = sObjectMgr->GetQuestTemplate(availablePickUpQuest))
+            {
+                botAI->rpgInfo.ChangeToPickUpQuest(availablePickUpQuest, pickUp, availablePickUpPos);
+                LOG_DEBUG("playerbots", "[New RPG] {} goes to pick up quest {}", bot->GetName(), availablePickUpQuest);
+                return true;
+            }
+
             std::vector<std::pair<float, uint32>> availableQuests;  // how far away, quest
             std::vector<uint32> worldQuests;
             uint32 nearestTurnIn = 0;
@@ -1319,7 +1327,7 @@ bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)
         }
         case RPG_DO_QUEST:
         {
-            std::vector<uint32> availableQuests;
+            availablePickUpQuest = 0;
             for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
             {
                 uint32 questId = bot->GetQuestSlotQuestId(slot);
@@ -1338,7 +1346,7 @@ bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)
                     return true;
                 }
             }
-            return false;
+            return FindQuestToPickUp();
         }
         case RPG_DO_GATHER:
         {
@@ -1399,6 +1407,34 @@ void NewRpgBaseAction::RememberSelectionFailure(NewRpgInfo::SelectionFailure& fa
     failure.level = bot->GetLevel();
     failure.x = bot->GetPositionX();
     failure.y = bot->GetPositionY();
+}
+
+// DarkChaos: 5% of the bots had no quest to work on where they were (282 of 5,600, 2026-12-26). They gathered, fought
+// and went from inn to inn until they passed a giver with a quest for them, some for hours, although the nearest one
+// was typically 300 yd away.
+bool NewRpgBaseAction::FindQuestToPickUp()
+{
+    availablePickUpQuest = 0;
+    if (IsSelectionFailureRecent(pickUpSelectionFailure))
+        return false;
+
+    auto const accept = [this](uint32 questId)
+    {
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        return quest && IsQuestAcceptableFromMenu(questId, quest);
+    };
+    WorldPosition const* giver = DCQuestSpawnIndex::FindStarterNear(
+        bot->GetMapId(), DCQuestSpawnIndex::GetQuestPhaseMask(bot), bot->GetTeamId(), bot->GetLevel(),
+        bot->GetPositionX(), bot->GetPositionY(),
+        bot->GetLevel() <= 5 ? questGiverSearchRangeNewcomer : questGiverSearchRange, accept, availablePickUpQuest);
+    if (!giver)
+    {
+        RememberSelectionFailure(pickUpSelectionFailure);
+        return false;
+    }
+
+    availablePickUpPos = *giver;
+    return true;
 }
 
 // DarkChaos: on the crater a bot plays the quests in DCCraterQuestline order instead of picking one from its log

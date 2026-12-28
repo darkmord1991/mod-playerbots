@@ -19,6 +19,7 @@
 #include "DBCStores.h"
 #include "DCQuestPhaseElsewhere.h"
 #include "DatabaseEnv.h"
+#include "GameEventMgr.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -772,6 +773,101 @@ std::unordered_map<uint32, SpawnList> BuildEnderSpawns()
     return enders;
 }
 
+// A spawn that gives a quest.
+struct Starter
+{
+    uint32 questId;
+    uint32 minLevel;
+    std::array<bool, 2> forTeam;  // index TeamId
+    Spawn spawn;
+    std::vector<uint16> events;  // the giver is there only during one of these game events; empty: always
+};
+
+using SpawnEvents = std::unordered_map<ObjectGuid::LowType, std::vector<uint16>>;
+
+// The game events that bring each spawn. eventGuids: the spawns of every event id, which starts at -(events - 1).
+SpawnEvents GetSpawnEvents(auto const& eventGuids)
+{
+    SpawnEvents spawnEvents;
+    size_t const events = sGameEventMgr->GetEventMap().size();
+    for (size_t event = 1; event < events && events - 1 + event < eventGuids.size(); ++event)
+        for (ObjectGuid::LowType spawnId : eventGuids[events - 1 + event])
+            spawnEvents[spawnId].push_back(static_cast<uint16>(event));
+
+    return spawnEvents;
+}
+
+// Spawns of the givers of every quest, by map.
+std::unordered_map<uint32, std::vector<Starter>> BuildStarterSpawns()
+{
+    std::unordered_map<uint32, std::vector<uint32>> creatureQuests;
+    for (auto const& [entry, questId] : *sObjectMgr->GetCreatureQuestRelationMap())
+        creatureQuests[entry].push_back(questId);
+    std::unordered_map<uint32, std::vector<uint32>> goQuests;
+    for (auto const& [entry, questId] : *sObjectMgr->GetGOQuestRelationMap())
+        goQuests[entry].push_back(questId);
+
+    std::unordered_map<uint32, std::vector<Starter>> starters;
+    size_t spawns = 0;
+    auto const add = [&starters, &spawns](std::vector<uint32> const& quests, std::array<bool, 2> const& forTeam,
+                                          Spawn const& spawn, SpawnEvents const& spawnEvents,
+                                          ObjectGuid::LowType spawnId)
+    {
+        auto const events = spawnEvents.find(spawnId);
+        for (uint32 questId : quests)
+        {
+            Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+            if (!quest)
+                continue;
+
+            starters[spawn.pos.GetMapId()].push_back(
+                {questId, quest->GetMinLevel(), forTeam, spawn,
+                 events != spawnEvents.end() ? events->second : std::vector<uint16>()});
+            ++spawns;
+        }
+    };
+
+    SpawnEvents const creatureEvents = GetSpawnEvents(sGameEventMgr->GameEventCreatureGuids);
+    SpawnEvents const objectEvents = GetSpawnEvents(sGameEventMgr->GameEventGameobjectGuids);
+    std::array<FactionTemplateEntry const*, 2> const teamFactions = GetTeamFactions();
+    for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
+    {
+        for (uint32 entry : DCCreatureSpawnEntries(data))
+        {
+            auto const quests = creatureQuests.find(entry);
+            CreatureTemplate const* creature =
+                quests != creatureQuests.end() ? sObjectMgr->GetCreatureTemplate(entry) : nullptr;
+            if (!creature || !((data.npcflag ? data.npcflag : creature->npcflag) & UNIT_NPC_FLAG_QUESTGIVER))
+                continue;
+
+            FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(creature->faction);
+            std::array<bool, 2> forTeam{};
+            for (size_t team = 0; team < teamFactions.size(); ++team)
+                forTeam[team] = faction && teamFactions[team] && !faction->IsHostileTo(*teamFactions[team]);
+
+            add(quests->second, forTeam,
+                {WorldPosition(data.mapid, data.posX, data.posY, data.posZ, data.orientation), data.phaseMask},
+                creatureEvents, spawnId);
+        }
+    }
+    for (auto const& [spawnId, data] : sObjectMgr->GetAllGOData())
+    {
+        auto const quests = goQuests.find(data.id);
+        GameObjectTemplate const* object =
+            quests != goQuests.end() ? sObjectMgr->GetGameObjectTemplate(data.id) : nullptr;
+        // The objects NewRpgHelpers lets a bot take quests from.
+        if (!object || object->type != GAMEOBJECT_TYPE_QUESTGIVER || object->IconName == "Point")
+            continue;
+
+        add(quests->second, {true, true},
+            {WorldPosition(data.mapid, data.posX, data.posY, data.posZ, data.orientation), data.phaseMask},
+            objectEvents, spawnId);
+    }
+
+    LOG_INFO("playerbots", "Quest giver spawns: {} maps, {} spawns", starters.size(), spawns);
+    return starters;
+}
+
 // The item sources and quest area triggers come from the world database, so only Init() (world thread, startup)
 // reads them; a build on first use from a map thread leaves them out.
 ObjectiveSpawns BuildObjectiveSpawns(bool withDatabase)
@@ -886,6 +982,14 @@ std::unordered_map<uint32, SpawnList> const& GetEnderSpawns()
     return enders;
 }
 
+std::unordered_map<uint32, std::vector<Starter>> const& GetStarterSpawns()
+{
+    static std::unordered_map<uint32, std::vector<Starter>> starters;
+    static std::once_flag built;
+    std::call_once(built, [] { starters = BuildStarterSpawns(); });
+    return starters;
+}
+
 QuestSpawns const* FindQuest(uint32 questId, uint32 mapId)
 {
     if (sPlayerbotAIConfig.DCQuestSpawnMaps.empty())
@@ -937,6 +1041,7 @@ void DCQuestSpawnIndex::Init()
     LoadGatheredItems();
     GetIndex();
     GetEnderSpawns();
+    GetStarterSpawns();
     ObjectiveSpawnsFromInit = true;
     GetObjectiveSpawns();
 }
@@ -982,6 +1087,48 @@ WorldPosition const* DCQuestSpawnIndex::FindEnderNear(uint32 questId, uint32 map
     float nearestDistSq = radius * radius;
     KeepNearest(quest->second, mapId, phaseMask, x, y, nearest, nearestDistSq);
     return nearest;
+}
+
+WorldPosition const* DCQuestSpawnIndex::FindStarterNear(uint32 mapId, uint32 phaseMask, TeamId teamId, uint8 level,
+                                                        float x, float y, float radius,
+                                                        std::function<bool(uint32)> const& accept, uint32& questId)
+{
+    std::unordered_map<uint32, std::vector<Starter>> const& starters = GetStarterSpawns();
+    auto const map = starters.find(mapId);
+    if (map == starters.end() || teamId > TEAM_HORDE)
+        return nullptr;
+
+    std::vector<std::pair<float, Starter const*>> inReach;  // squared 2D distance, giver
+    for (Starter const& starter : map->second)
+    {
+        if (starter.minLevel > level || !starter.forTeam[teamId] || !IsInSight(starter.spawn, phaseMask))
+            continue;
+
+        float const dx = starter.spawn.pos.GetPositionX() - x;
+        float const dy = starter.spawn.pos.GetPositionY() - y;
+        float const distSq = dx * dx + dy * dy;
+        if (distSq > radius * radius)
+            continue;
+
+        // The givers of a holiday are gone the rest of the year.
+        if (!starter.events.empty() &&
+            std::none_of(starter.events.begin(), starter.events.end(),
+                         [](uint16 event) { return sGameEventMgr->IsActiveEvent(event); }))
+            continue;
+
+        inReach.emplace_back(distSq, &starter);
+    }
+    std::sort(inReach.begin(), inReach.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+
+    for (auto const& [distSq, starter] : inReach)
+    {
+        if (accept(starter->questId))
+        {
+            questId = starter->questId;
+            return &starter->spawn.pos;
+        }
+    }
+    return nullptr;
 }
 
 WorldPosition const* DCQuestSpawnIndex::FindObjectiveTargetNear(uint32 questId, int32 objectiveIdx, uint32 mapId,
