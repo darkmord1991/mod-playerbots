@@ -43,7 +43,7 @@ public:
     // MAX_IDS for a name that has no number.
     uint32 Find(std::string_view name) const noexcept
     {
-        for (size_t slot = FirstSlot(name);; slot = (slot + 1) % SLOTS)
+        for (size_t slot = FirstSlot(name); ; slot = (slot + 1) % SLOTS)
         {
             Entry const* const entry = _slots[slot].load(std::memory_order_acquire);
             if (!entry)
