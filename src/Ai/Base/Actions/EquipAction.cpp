@@ -11,6 +11,7 @@
 #include "ItemUsageValue.h"
 #include "ItemVisitors.h"
 #include "Playerbots.h"
+#include "RandomPlayerbotMgr.h"
 #include "StatsWeightCalculator.h"
 #include <utility>
 
@@ -35,6 +36,17 @@ namespace
         bot->GetSession()->HandleAutoEquipItemSlotOpcode(nicePacket);
 
         return bot->GetItemByPos(INVENTORY_SLOT_BAG_0, dstSlot) == item;
+    }
+
+    // The same settings as in ItemUsageValue, PvP weights of a PvP bot included. Else the usage calls a ring an upgrade
+    // with the PvP weights, and the slot is chosen with the PvE weights: the better ring can be the one taken off.
+    // Ported from SquidBots (Zyth45/mod-playerbots d207aeb2).
+    void ScoreAsItemUsage(StatsWeightCalculator& calculator, Player* bot)
+    {
+        calculator.SetItemSetBonus(false);
+        calculator.SetOverflowPenalty(false);
+        if (sRandomPlayerbotMgr.IsSpecPvp(bot->GetGUID().GetCounter(), bot->getClass()))
+            calculator.SetPvpSpec(true);
     }
 }
 
@@ -202,8 +214,7 @@ void EquipAction::EquipItem(Item* item)
 
             // Set up the stats calculator once and reuse results for performance
             StatsWeightCalculator calculator(bot);
-            calculator.SetItemSetBonus(false);
-            calculator.SetOverflowPenalty(false);
+            ScoreAsItemUsage(calculator, bot);
 
             // Calculate item scores once and store them
             float newItemScore = calculator.CalculateItem(itemId, item->GetItemRandomPropertyId());
@@ -313,8 +324,7 @@ void EquipAction::EquipItem(Item* item)
                 {
                     // Both slots are full - pick the worst item to replace, but only if new item is better
                     StatsWeightCalculator calc(bot);
-                    calc.SetItemSetBonus(false);
-                    calc.SetOverflowPenalty(false);
+                    ScoreAsItemUsage(calc, bot);
 
                     // Calculate new item score with random properties
                     int32 newItemRandomProp = item->GetItemRandomPropertyId();
