@@ -6,6 +6,9 @@
 
 #include "HunterAiObjectContext.h"
 #include "BeastMasteryHunterStrategy.h"
+#include "DCHunterPetFood.h"
+#include "DCHunterPetTriggers.h"
+#include "DCHunterStableActions.h"
 #include "GenericHunterNonCombatStrategy.h"
 #include "GenericHunterStrategy.h"
 #include "HunterActions.h"
@@ -66,6 +69,11 @@ public:
         creators["black arrow"] = &HunterTriggerFactoryInternal::black_arrow;
         creators["no stings"] = &HunterTriggerFactoryInternal::NoStings;
         creators["hunters pet dead"] = &HunterTriggerFactoryInternal::hunters_pet_dead;
+        creators["dc pet not out"] = &HunterTriggerFactoryInternal::dc_pet_not_out;  // DarkChaos
+        creators["dc pet dead"] = &HunterTriggerFactoryInternal::dc_pet_dead;  // DarkChaos
+        creators["dc change pet"] = &HunterTriggerFactoryInternal::dc_change_pet;  // DarkChaos
+        creators["dc pet talents"] = &HunterTriggerFactoryInternal::dc_pet_talents;  // DarkChaos
+        creators["dc pet not fed"] = &HunterTriggerFactoryInternal::dc_pet_not_fed;  // DarkChaos
         creators["hunters pet low health"] = &HunterTriggerFactoryInternal::hunters_pet_low_health;
         creators["hunters pet medium health"] = &HunterTriggerFactoryInternal::hunters_pet_medium_health;
         creators["hunter's mark"] = &HunterTriggerFactoryInternal::hunters_mark;
@@ -109,6 +117,11 @@ private:
     static Trigger* black_arrow(PlayerbotAI* botAI) { return new BlackArrowTrigger(botAI); }
     static Trigger* NoStings(PlayerbotAI* botAI) { return new HunterNoStingsActiveTrigger(botAI); }
     static Trigger* hunters_pet_dead(PlayerbotAI* botAI) { return new HuntersPetDeadTrigger(botAI); }
+    static Trigger* dc_pet_not_out(PlayerbotAI* botAI) { return new DCHunterPetNotOutTrigger(botAI); }
+    static Trigger* dc_pet_dead(PlayerbotAI* botAI) { return new DCHunterPetDeadTrigger(botAI); }
+    static Trigger* dc_change_pet(PlayerbotAI* botAI) { return new DCHunterChangePetTrigger(botAI); }
+    static Trigger* dc_pet_talents(PlayerbotAI* botAI) { return new DCHunterPetTalentsTrigger(botAI); }
+    static Trigger* dc_pet_not_fed(PlayerbotAI* botAI) { return new DCHunterPetNotFedTrigger(botAI); }
     static Trigger* hunters_pet_low_health(PlayerbotAI* botAI) { return new HuntersPetLowHealthTrigger(botAI); }
     static Trigger* hunters_pet_medium_health(PlayerbotAI* botAI) { return new HuntersPetMediumHealthTrigger(botAI); }
     static Trigger* hunters_mark(PlayerbotAI* botAI) { return new HuntersMarkTrigger(botAI); }
@@ -195,9 +208,15 @@ public:
         creators["explosive shot rank 2"] = &HunterAiObjectContextInternal::explosive_shot_rank_2;
         creators["explosive shot rank 1"] = &HunterAiObjectContextInternal::explosive_shot_rank_1;
         creators["intimidation"] = &HunterAiObjectContextInternal::intimidation;
+        creators["dc change pet"] = &HunterAiObjectContextInternal::dc_change_pet;  // DarkChaos
+        creators["dc pet talents"] = &HunterAiObjectContextInternal::dc_pet_talents;  // DarkChaos
+        creators["dc feed pet"] = &HunterAiObjectContextInternal::dc_feed_pet;  // DarkChaos
     }
 
 private:
+    static Action* dc_change_pet(PlayerbotAI* botAI) { return new DCHunterChangePetAction(botAI); }
+    static Action* dc_pet_talents(PlayerbotAI* botAI) { return new DCHunterPetTalentsAction(botAI); }
+    static Action* dc_feed_pet(PlayerbotAI* botAI) { return new DCHunterFeedPetAction(botAI); }
     static Action* scare_beast(PlayerbotAI* botAI) { return new CastScareBeastAction(botAI); }
     static Action* scare_beast_on_cc(PlayerbotAI* botAI) { return new CastScareBeastCcAction(botAI); }
     static Action* bestial_wrath(PlayerbotAI* botAI) { return new CastBestialWrathAction(botAI); }

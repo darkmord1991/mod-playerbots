@@ -8,6 +8,7 @@
 #define PLAYERBOTS_HUNTERACTIONS_H
 
 #include "AiObject.h"
+#include "DCPetRestoreAction.h"
 #include "Event.h"
 #include "GenericSpellActions.h"
 #include "Player.h"
@@ -197,10 +198,11 @@ public:
     bool Execute(Event event) override;
 };
 
-class CastCallPetAction : public CastBuffSpellAction
+class CastCallPetAction : public DCPetRestoreAction
 {
 public:
-    CastCallPetAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "call pet") {}
+    CastCallPetAction(PlayerbotAI* botAI) :
+        DCPetRestoreAction(botAI, "call pet", DCPetMonitor::Restore::Call) {}
 };
 
 class CastMendPetAction : public CastAuraSpellAction
@@ -213,11 +215,11 @@ public:
     }
 };
 
-class CastRevivePetAction : public CastBuffSpellAction
+class CastRevivePetAction : public DCPetRestoreAction
 {
 public:
     CastRevivePetAction(PlayerbotAI* botAI) :
-        CastBuffSpellAction(botAI, "revive pet") {}
+        DCPetRestoreAction(botAI, "revive pet", DCPetMonitor::Restore::Revive) {}
 };
 
 class CastKillCommandAction : public CastBuffSpellAction

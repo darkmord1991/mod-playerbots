@@ -76,6 +76,14 @@ void GenericWarlockStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
             }
         )
     );
+
+    // DarkChaos: a demon that is lost comes back during the fight, and a weak one gets health, see DCPetRules.h
+    triggers.push_back(new TriggerNode("dc demon lost in fight", { NextAction("fel domination", ACTION_MOVE + 8.1f),
+                                                                   NextAction("dc resummon demon", ACTION_MOVE + 8) }));
+    triggers.push_back(new TriggerNode("dc demon low health", { NextAction("health funnel", ACTION_MOVE + 1) }));
+    triggers.push_back(new TriggerNode("dc new pet in fight", { NextAction("set pet stance", 60.0f),
+                                                                NextAction("toggle pet spell", 60.0f) }));
+    triggers.push_back(new TriggerNode("dc has pet in fight", { NextAction("toggle pet spell", 60.0f) }));
 }
 
 // ===== AoE Strategy, 3+ enemies =====

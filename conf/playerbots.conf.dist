@@ -1309,6 +1309,14 @@ Playerbots.PetChatCommandDebug = 0
 # See the creature_family database table for all pet families by ID (note: ID for spiders is 3)
 Playerbots.ExcludedHunterPetFamilies = ""
 
+# How many pets a random hunter bot keeps in its stable, next to the one that is out. All are of different families.
+# Default: 3 (0 = none, 50 = the whole stable)
+Playerbots.DCPets.StabledPets = 3
+
+# About every so many hours, a random hunter bot that is alone and has nothing to do changes its pet for one of these.
+# Default: 6 (0 = never)
+Playerbots.DCPets.ChangeHours = 6
+
 #
 #
 ####################################################################################################

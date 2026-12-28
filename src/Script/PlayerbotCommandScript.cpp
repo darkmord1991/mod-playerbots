@@ -9,6 +9,7 @@
 #include "ChatCommandTags.h"
 #include "DCBotMythicRun.h"
 #include "DCHinterlandMonitor.h"
+#include "DCPetMonitor.h"
 #include "GuildTaskMgr.h"
 #include "MapMgr.h"
 #include "PerfMonitor.h"
@@ -80,6 +81,7 @@ public:
             {"rndbot", HandleRandomPlayerbotCommand, SEC_GAMEMASTER, Console::Yes},
             {"status", HandlePlayerbotStatusCommand, SEC_GAMEMASTER, Console::Yes},
             {"hlbg", HandleHinterlandMonitorCommand, SEC_GAMEMASTER, Console::Yes},
+            {"pet", HandlePetCommand, SEC_GAMEMASTER, Console::Yes},
             {"mplus", playerbotsMythicCommandTable},
             {"dungeon", playerbotsDungeonCommandTable},
             {"travel", playerbotsTravelCommandTable},
@@ -145,6 +147,17 @@ public:
 
         std::string const result = botAI->HandleRemoteCommand(std::string(command));
         handler->PSendSysMessage("{}: {}", target.GetName(), result.empty() ? "<empty>" : result);
+        return true;
+    }
+
+    // `.playerbots pet <bot>`: where the pet is, and why it did not come back.
+    static bool HandlePetCommand(ChatHandler* handler, PlayerIdentifier target)
+    {
+        PlayerbotAI* botAI = GetOnlineBotAI(handler, target);
+        if (!botAI)
+            return false;
+
+        DCPetMonitor::Describe(handler, botAI);
         return true;
     }
 

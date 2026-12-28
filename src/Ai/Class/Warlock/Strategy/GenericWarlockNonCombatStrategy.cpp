@@ -6,6 +6,7 @@
 
 #include "GenericWarlockNonCombatStrategy.h"
 #include "AiFactory.h"
+#include "DCPetBeforePullMultiplier.h"
 #include "Playerbots.h"
 
 class GenericWarlockNonCombatStrategyActionNodeFactory : public NamedObjectFactory<ActionNode>
@@ -92,6 +93,13 @@ void GenericWarlockNonCombatStrategy::InitTriggers(std::vector<TriggerNode*>& tr
     triggers.push_back(new TriggerNode("no healthstone", { NextAction("create healthstone", 26.0f) }));
     triggers.push_back(new TriggerNode("no soulstone", { NextAction("create soulstone", 25.0f) }));
     triggers.push_back(new TriggerNode("life tap", { NextAction("life tap", 23.0f) }));
+    // DarkChaos: below the summons, above quests, loot and travel
+    triggers.push_back(new TriggerNode("dc stand by for pet", { NextAction("dc stand by for pet", ACTION_HIGH + 2) }));
+}
+
+void GenericWarlockNonCombatStrategy::InitMultipliers(std::vector<Multiplier*>& multipliers)
+{
+    multipliers.push_back(new DCPetBeforePullMultiplier(botAI));
 }
 
 // Non-combat strategy for summoning a Imp

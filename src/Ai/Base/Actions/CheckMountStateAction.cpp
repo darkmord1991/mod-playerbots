@@ -11,6 +11,7 @@
 #include "BattlegroundEY.h"
 #include "BattlegroundWS.h"
 #include "DBCStores.h"
+#include "DCPetWaitValue.h"
 #include "Event.h"
 #include "LastMovementValue.h"
 #include "PlayerbotAI.h"
@@ -143,7 +144,7 @@ bool CheckMountStateAction::Execute(Event /*event*/)
             bot->GetPositionZ() - floorZ <= PARACHUTE_LAND_THRESHOLD)
             bot->RemoveAurasByType(SPELL_AURA_FEATHER_FALL);
     }
-    ClearStaleFlightFlags();
+    ClearStaleFlightFlags(bot);
 
     if (bot->IsMounted())
         lastMountSpell = 0;
@@ -180,7 +181,7 @@ bool CheckMountStateAction::Execute(Event /*event*/)
 
     if (shouldDismount && bot->IsMounted())
     {
-        Dismount();
+        Dismount(bot);
         return true;
     }
 
@@ -197,7 +198,7 @@ bool CheckMountStateAction::Execute(Event /*event*/)
 
         else if (ShouldDismountForMaster(master) && bot->IsMounted())
         {
-            Dismount();
+            Dismount(bot);
             return true;
         }
 
@@ -206,13 +207,14 @@ bool CheckMountStateAction::Execute(Event /*event*/)
 
     // No real master (random bot or SelfBot) OR bot in BG
     if ((noRealMaster || inBattleground) && !bot->IsMounted() &&
-        noAttackers && shouldMount && !bot->IsInCombat() && !lootTargetInRange && !IsAtQuestObject())
+        noAttackers && shouldMount && !bot->IsInCombat() && !lootTargetInRange && !IsAtQuestObject() &&
+        !AI_VALUE(DCPetWait&, "dc pet wait").IsStandingBy(bot))  // DarkChaos
         return Mount();
 
     if (!bot->IsFlying() && shouldDismount && bot->IsMounted() &&
         (enemy || dps || (!noAttackers && bot->IsInCombat())))
     {
-        Dismount();
+        Dismount(bot);
         return true;
     }
 
@@ -343,7 +345,7 @@ bool CheckMountStateAction::Mount()
     return false;
 }
 
-void CheckMountStateAction::Dismount()
+void CheckMountStateAction::Dismount(Player* bot)
 {
     if (bot->isMoving())
         bot->StopMoving();
@@ -351,7 +353,7 @@ void CheckMountStateAction::Dismount()
     WorldPacket emptyPacket;
     bot->GetSession()->HandleCancelMountAuraOpcode(emptyPacket);
 
-    ClearStaleFlightFlags();
+    ClearStaleFlightFlags(bot);
 }
 
 bool CheckMountStateAction::StopForMountCast() const
@@ -384,7 +386,7 @@ void CheckMountStateAction::HoldForMountCast(uint32 spellId) const
     AI_VALUE(LastMovement&, "last movement").SetHold(holdMs, MovementPriority::MOVEMENT_NORMAL);
 }
 
-void CheckMountStateAction::ClearStaleFlightFlags()
+void CheckMountStateAction::ClearStaleFlightFlags(Player* bot)
 {
     if (bot->HasIncreaseMountedFlightSpeedAura() || bot->HasFlyAura())
         return;

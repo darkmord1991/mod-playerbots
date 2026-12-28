@@ -6,8 +6,10 @@
 
 #include "TameAction.h"
 #include "DBCStructure.h"
+#include "DCBotStable.h"
 #include "ObjectMgr.h"
 #include "Pet.h"
+#include "PetSpellKinds.h"  // DarkChaos
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotFactory.h"
@@ -450,18 +452,9 @@ bool TameAction::CreateAndSetPet(uint32 creatureEntry)
         return false;
     }
 
-    // If the bot already has a current pet or an unslotted pet, remove them to avoid conflicts
-    if (bot->GetPetStable() && bot->GetPetStable()->CurrentPet)
-    {
-        bot->RemovePet(nullptr, PET_SAVE_AS_CURRENT);
-        bot->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT);
-    }
-    if (bot->GetPetStable() && bot->GetPetStable()->GetUnslottedHunterPet())
-    {
-        bot->GetPetStable()->UnslottedPets.clear();
-        bot->RemovePet(nullptr, PET_SAVE_AS_CURRENT);
-        bot->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT);
-    }
+    // If the bot already has a pet, make room for the new one.
+    // DarkChaos: a player's bot puts it into the stable, a random bot releases it.
+    DCBotStable::ClearPetSlot(bot);
 
     // Create the new tamed pet from the specified creature entry
     Pet* pet = bot->CreateTamedPetFrom(creatureEntry, 0);
@@ -503,6 +496,9 @@ bool TameAction::CreateAndSetPet(uint32 creatureEntry)
             continue;
 
         if (spellInfo->IsPassive())
+            continue;
+
+        if (DarkChaos::HasOtherOfKindOnAutocast(pet, spellInfo))  // DarkChaos: of each kind only one
             continue;
 
         pet->ToggleAutocast(spellInfo, true);

@@ -5,6 +5,7 @@
  */
 
 #include "GenericHunterNonCombatStrategy.h"
+#include "DCPetBeforePullMultiplier.h"
 #include "Playerbots.h"
 
 GenericHunterNonCombatStrategy::GenericHunterNonCombatStrategy(PlayerbotAI* botAI) : NonCombatStrategy(botAI)
@@ -33,4 +34,16 @@ void HunterPetStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode("pet not happy", { NextAction("feed pet", 60.0f) }));
     triggers.push_back(new TriggerNode("hunters pet medium health", { NextAction("mend pet", 60.0f) }));
     triggers.push_back(new TriggerNode("hunters pet dead", { NextAction("revive pet", 60.0f) }));
+    // DarkChaos: below the casts that bring the pet back, above quests, loot and travel
+    triggers.push_back(new TriggerNode("dc stand by for pet", { NextAction("dc stand by for pet", ACTION_HIGH + 2) }));
+    // DarkChaos: random bots show their stabled pets too
+    triggers.push_back(new TriggerNode("dc change pet", { NextAction("dc change pet", ACTION_HIGH + 2) }));
+    triggers.push_back(new TriggerNode("dc pet talents", { NextAction("dc pet talents", ACTION_HIGH + 2) }));
+    // DarkChaos: a fed pet has a bonus for an hour
+    triggers.push_back(new TriggerNode("dc pet not fed", { NextAction("dc feed pet", ACTION_HIGH + 2) }));
+}
+
+void HunterPetStrategy::InitMultipliers(std::vector<Multiplier*>& multipliers)
+{
+    multipliers.push_back(new DCPetBeforePullMultiplier(botAI));
 }

@@ -72,6 +72,13 @@ void GenericHunterStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode("hunters pet medium health", { NextAction("mend pet", 22.0f) }));
     triggers.push_back(new TriggerNode("hunters pet low health", { NextAction("mend pet", 21.0f) }));
 
+    // DarkChaos: a pet that is lost comes back during the fight, see DCPetRules.h
+    triggers.push_back(new TriggerNode("dc pet not out", { NextAction("call pet", ACTION_MOVE + 8) }));
+    triggers.push_back(new TriggerNode("dc pet dead", { NextAction("revive pet", ACTION_HIGH + 9) }));
+    triggers.push_back(new TriggerNode("dc new pet in fight", { NextAction("set pet stance", 60.0f),
+                                                                NextAction("toggle pet spell", 60.0f) }));
+    triggers.push_back(new TriggerNode("dc has pet in fight", { NextAction("toggle pet spell", 60.0f) }));
+
     // Dispel Triggers
     triggers.push_back(new TriggerNode("tranquilizing shot enrage", { NextAction("tranquilizing shot", 61.0f) }));
     triggers.push_back(new TriggerNode("tranquilizing shot magic", { NextAction("tranquilizing shot", 61.0f) }));

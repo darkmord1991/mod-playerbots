@@ -37,7 +37,7 @@ std::vector<NextAction> CastBloodMeleeSpellAction::getPrerequisites()
 
 bool CastRaiseDeadAction::Execute(Event event)
 {
-    const bool result = CastBuffSpellAction::Execute(event);
+    const bool result = DCPetRestoreAction::Execute(event);
 
     if (!result)
         return false;

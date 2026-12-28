@@ -8,7 +8,10 @@
 #include "CharmInfo.h"
 #include "Creature.h"
 #include "CreatureAI.h"
+#include "DCPetRules.h"
 #include "Pet.h"
+#include "PetMovement.h"  // DarkChaos
+#include "PetSpellKinds.h"  // DarkChaos
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
@@ -69,17 +72,15 @@ bool IsTaunt(SpellInfo const* spellInfo)
     return false;
 }
 
-bool ShouldAutocast(Player* bot, SpellInfo const* spellInfo)
+bool ShouldAutocast(SpellInfo const* spellInfo, bool useTaunts)
 {
     if (std::find(disabledPetSpells.begin(), disabledPetSpells.end(), spellInfo->Id) != disabledPetSpells.end())
         return false;
 
-    // Taunts help a solo or leveling bot but pull mobs off the tank in a grouped dungeon or raid.
-    bool const groupedInDungeon = bot->GetGroup() && bot->GetMap()->IsDungeon();
-    return !groupedInDungeon || !IsTaunt(spellInfo);
+    return useTaunts || !IsTaunt(spellInfo);
 }
 
-bool ToggleGuardianAutocast(Player* bot, Unit* guardian)
+bool ToggleGuardianAutocast(Unit* guardian, bool useTaunts)
 {
     CharmInfo* charmInfo = guardian->GetCharmInfo();
     if (!charmInfo)
@@ -97,7 +98,7 @@ bool ToggleGuardianAutocast(Player* bot, Unit* guardian)
         if (!spellInfo || !spellInfo->IsAutocastable())
             continue;
 
-        bool const shouldApply = ShouldAutocast(bot, spellInfo);
+        bool const shouldApply = ShouldAutocast(spellInfo, useTaunts);
         if (shouldApply == (state == ACT_ENABLED))
             continue;
 
@@ -110,10 +111,14 @@ bool ToggleGuardianAutocast(Player* bot, Unit* guardian)
     return toggled;
 }
 
-bool TogglePetAutocast(Player* bot, Pet* pet)
+bool TogglePetAutocast(Pet* pet, bool useTaunts)
 {
     // Drop autocast entries for spells the pet no longer knows, such as ranks left from setup at a lower level.
     std::erase_if(pet->m_autospells, [pet](uint32 autospellId) { return !pet->HasSpell(autospellId); });
+
+    // DarkChaos: of each kind (aggro, buff, attack) a hunter's pet has only one spell on autocast.
+    DarkChaos::PetSpellChoice const chosenSpells = DarkChaos::ChoosePetSpells(
+        pet, [useTaunts](SpellInfo const* candidate) { return ShouldAutocast(candidate, useTaunts); }, true);
 
     bool toggled = false;
     for (PetSpellMap::const_iterator itr = pet->m_spells.begin(); itr != pet->m_spells.end(); ++itr)
@@ -126,7 +131,9 @@ bool TogglePetAutocast(Player* bot, Pet* pet)
         if (!spellInfo || !spellInfo->IsAutocastable())
             continue;
 
-        bool shouldApply = ShouldAutocast(bot, spellInfo);
+        DarkChaos::PetSpellKind const kind = DarkChaos::GetPetSpellKind(pet, spellInfo);  // DarkChaos
+        bool shouldApply = ShouldAutocast(spellInfo, useTaunts) &&
+                           (kind == DarkChaos::PetSpellKind::None || chosenSpells[uint8(kind)] == spellId);
         bool isAutoCast =
             std::find(pet->m_autospells.begin(), pet->m_autospells.end(), spellId) != pet->m_autospells.end();
         if (shouldApply != isAutoCast)
@@ -435,13 +442,15 @@ bool PetsAction::Execute(Event event)
 
 bool TogglePetSpellAutoCastAction::Execute(Event /*event*/)
 {
+    // Taunts help a solo or leveling bot but pull mobs off the tank of its group.
+    bool const useTaunts = DCPetRules::WantsTaunts(bot);  // DarkChaos
     bool toggled = false;
     for (Unit* unit : bot->m_Controlled)
     {
         if (Pet* pet = unit->ToPet())
-            toggled |= TogglePetAutocast(bot, pet);
+            toggled |= TogglePetAutocast(pet, useTaunts);
         else if (unit->HasUnitTypeMask(UNIT_MASK_CONTROLLABLE_GUARDIAN))
-            toggled |= ToggleGuardianAutocast(bot, unit);
+            toggled |= ToggleGuardianAutocast(unit, useTaunts);
     }
 
     // The client only redraws the pet bar from SMSG_PET_SPELLS; a charm bar takes precedence, as in Unit::SetMinion.
@@ -475,6 +484,10 @@ bool PetAttackAction::Execute(Event /*event*/)
         return false;
 
     if (!bot->IsValidAttackTarget(target))
+        return false;
+
+    // DarkChaos: a moment ago the pet found no way to it
+    if (DarkChaos::IsPetChasePaused(pet, target))
         return false;
 
     // This section has been commented because it was overriding the
@@ -550,8 +563,10 @@ bool SetPetStanceAction::Execute(Event /*event*/)
     }
 
     // Apply the stance to all target creatures (pets/guardians)
+    bool changed = false;  // DarkChaos
     for (Creature* target : targets)
     {
+        changed |= target->GetReactState() != react;
         target->SetReactState(react);
         CharmInfo* charmInfo = target->GetCharmInfo();
         // If the creature has a CharmInfo, set the player-visible stance as well
@@ -563,5 +578,6 @@ bool SetPetStanceAction::Execute(Event /*event*/)
     if (sPlayerbotAIConfig.PetChatCommandDebug == 1)
         botAI->TellMaster("Pet stance set to " + stanceText + " (applied to all pets/guardians).");
 
-    return true;
+    // DarkChaos: a pet that comes back after a ride still has its stance: setting it again must not cost a turn.
+    return changed;
 }

@@ -27,6 +27,7 @@ public:
 
     std::string const getName() override { return "pet"; }
     void InitTriggers(std::vector<TriggerNode*>& triggers) override;
+    void InitMultipliers(std::vector<Multiplier*>& multipliers) override;  // DarkChaos
 };
 
 #endif

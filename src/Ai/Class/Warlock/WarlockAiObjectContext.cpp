@@ -6,6 +6,7 @@
 
 #include "WarlockAiObjectContext.h"
 #include "AfflictionWarlockStrategy.h"
+#include "DCWarlockPet.h"
 #include "DemonologyWarlockStrategy.h"
 #include "DestructionWarlockStrategy.h"
 #include "GenericTriggers.h"
@@ -184,6 +185,8 @@ public:
         creators["curse of tongues"] = &WarlockTriggerFactoryInternal::curse_of_tongues;
         creators["curse of weakness"] = &WarlockTriggerFactoryInternal::curse_of_weakness;
         creators["wrong pet"] = &WarlockTriggerFactoryInternal::wrong_pet;
+        creators["dc demon lost in fight"] = &WarlockTriggerFactoryInternal::dc_demon_lost_in_fight;  // DarkChaos
+        creators["dc demon low health"] = &WarlockTriggerFactoryInternal::dc_demon_low_health;  // DarkChaos
         creators["rain of fire channel check"] = &WarlockTriggerFactoryInternal::rain_of_fire_channel_check;
     }
 
@@ -232,6 +235,8 @@ private:
     static Trigger* curse_of_tongues(PlayerbotAI* botAI) { return new CurseOfTonguesTrigger(botAI); }
     static Trigger* curse_of_weakness(PlayerbotAI* botAI) { return new CurseOfWeaknessTrigger(botAI); }
     static Trigger* wrong_pet(PlayerbotAI* botAI) { return new WrongPetTrigger(botAI); }
+    static Trigger* dc_demon_lost_in_fight(PlayerbotAI* botAI) { return new DCDemonLostInFightTrigger(botAI); }
+    static Trigger* dc_demon_low_health(PlayerbotAI* botAI) { return new DCDemonLowHealthTrigger(botAI); }
     static Trigger* rain_of_fire_channel_check(PlayerbotAI* botAI) { return new RainOfFireChannelCheckTrigger(botAI); }
 };
 
@@ -264,6 +269,8 @@ public:
         creators["summon succubus"] = &WarlockAiObjectContextInternal::summon_succubus;
         creators["summon imp"] = &WarlockAiObjectContextInternal::summon_imp;
         creators["fel domination"] = &WarlockAiObjectContextInternal::fel_domination;
+        creators["dc resummon demon"] = &WarlockAiObjectContextInternal::dc_resummon_demon;  // DarkChaos
+        creators["health funnel"] = &WarlockAiObjectContextInternal::health_funnel;  // DarkChaos
         creators["immolate"] = &WarlockAiObjectContextInternal::immolate;
         creators["immolate on attacker"] = &WarlockAiObjectContextInternal::immolate_on_attacker;
         creators["corruption"] = &WarlockAiObjectContextInternal::corruption;
@@ -339,6 +346,8 @@ private:
     static Action* summon_imp(PlayerbotAI* botAI) { return new CastSummonImpAction(botAI); }
     static Action* summon_succubus(PlayerbotAI* botAI) { return new CastSummonSuccubusAction(botAI); }
     static Action* fel_domination(PlayerbotAI* botAI) { return new CastFelDominationAction(botAI); }
+    static Action* dc_resummon_demon(PlayerbotAI* botAI) { return new DCResummonDemonAction(botAI); }
+    static Action* health_funnel(PlayerbotAI* botAI) { return new CastHealthFunnelAction(botAI); }
     static Action* corruption(PlayerbotAI* botAI) { return new CastCorruptionAction(botAI); }
     static Action* corruption_on_attacker(PlayerbotAI* botAI) { return new CastCorruptionOnAttackerAction(botAI); }
     static Action* shadow_bolt(PlayerbotAI* botAI) { return new CastShadowBoltAction(botAI); }

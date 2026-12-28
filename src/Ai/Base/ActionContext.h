@@ -20,6 +20,7 @@
 #include "DCHeirloomUpgradeAction.h"  // DarkChaos
 #include "DCHinterlandTactics.h"  // DarkChaos
 #include "DCMythicRunActions.h"  // DarkChaos
+#include "DCStandByForPetAction.h"  // DarkChaos
 #include "DCUpgradeItemsAction.h"  // DarkChaos
 #include "ChangeStrategyAction.h"
 #include "ChangeTalentsAction.h"
@@ -205,6 +206,7 @@ public:
         creators["dc call for help"] = &ActionContext::dc_call_for_help;  // DarkChaos
         creators["dc help nearby bot"] = &ActionContext::dc_help_nearby_bot;  // DarkChaos
         creators["dc flee hopeless attacker"] = &ActionContext::dc_flee_hopeless_attacker;  // DarkChaos
+        creators["dc stand by for pet"] = &ActionContext::dc_stand_by_for_pet;  // DarkChaos
         creators["disenchant random item"] = &ActionContext::disenchant_random_item;
         creators["enchant random item"] = &ActionContext::enchant_random_item;
         creators["reset instances"] = &ActionContext::reset_instances;
@@ -432,6 +434,8 @@ private:
     static Action* dc_call_for_help(PlayerbotAI* botAI) { return new DCCallForHelpAction(botAI); }
     static Action* dc_help_nearby_bot(PlayerbotAI* botAI) { return new DCHelpNearbyBotAction(botAI); }
     static Action* dc_flee_hopeless_attacker(PlayerbotAI* botAI) { return new DCFleeHopelessAttackerAction(botAI); }
+    // DarkChaos: waits on foot for the cast that brings the lost pet back, see DCPetWaitValue.h.
+    static Action* dc_stand_by_for_pet(PlayerbotAI* botAI) { return new DCStandByForPetAction(botAI); }
     static Action* disenchant_random_item(PlayerbotAI* botAI) { return new DisEnchantRandomItemAction(botAI); }
     static Action* enchant_random_item(PlayerbotAI* botAI) { return new EnchantRandomItemAction(botAI); }
     static Action* reset_instances(PlayerbotAI* botAI) { return new ResetInstancesAction(botAI); }

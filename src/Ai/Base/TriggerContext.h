@@ -12,6 +12,7 @@
 #include "DCCallForHelpActions.h"  // DarkChaos
 #include "DCHinterlandTactics.h"  // DarkChaos
 #include "DCMythicRunActions.h"  // DarkChaos
+#include "DCPetTriggers.h"  // DarkChaos
 #include "FishingTriggers.h"
 #include "GenericTriggers.h"
 #include "GuildTriggers.h"
@@ -266,6 +267,11 @@ public:
         creators["can fish"] = &TriggerContext::can_fish;
         creators["can use fishing bobber"] = &TriggerContext::can_use_fishing_bobber;
         creators["new pet"] = &TriggerContext::new_pet;
+        // DarkChaos: a bot gets its lost pet back, see DCPetRules.h
+        creators["dc stand by for pet"] = &TriggerContext::dc_stand_by_for_pet;
+        creators["dc pet before fight"] = &TriggerContext::dc_pet_before_fight;
+        creators["dc new pet in fight"] = &TriggerContext::dc_new_pet_in_fight;
+        creators["dc has pet in fight"] = &TriggerContext::dc_has_pet_in_fight;
         creators["wait for attack safe distance"] = &TriggerContext::wait_for_attack_safe_distance;
     }
 
@@ -491,6 +497,10 @@ private:
     static Trigger* can_fish(PlayerbotAI* botAI) { return new CanFishTrigger(botAI); }
     static Trigger* can_use_fishing_bobber(PlayerbotAI* botAI) { return new CanUseFishingBobberTrigger(botAI); }
     static Trigger* new_pet(PlayerbotAI* botAI) { return new NewPetTrigger(botAI); }
+    static Trigger* dc_stand_by_for_pet(PlayerbotAI* botAI) { return new DCStandByForPetTrigger(botAI); }
+    static Trigger* dc_pet_before_fight(PlayerbotAI* botAI) { return new DCPetBeforeFightTrigger(botAI); }
+    static Trigger* dc_new_pet_in_fight(PlayerbotAI* botAI) { return new DCNewPetInFightTrigger(botAI); }
+    static Trigger* dc_has_pet_in_fight(PlayerbotAI* botAI) { return new DCHasPetInFightTrigger(botAI); }
     static Trigger* wait_for_attack_safe_distance(PlayerbotAI* botAI) { return new WaitForAttackSafeDistanceTrigger(botAI); }
 };
 

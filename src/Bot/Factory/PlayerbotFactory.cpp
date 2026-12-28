@@ -5,6 +5,7 @@
  */
 
 #include "PlayerbotFactory.h"
+#include "PetFamilyTalents.h"
 #include "SpellHistory.h"
 #include "PlayerbotsDatabase.h"
 #include "AccountMgr.h"
@@ -16,8 +17,8 @@
 #include "BotStartLocation.h"
 #include "DBCStores.h"
 #include "DBCStructure.h"
+#include "DCBotStable.h"
 #include "DCProfessionsBots.h"
-#include "DCSpawnEntries.h"
 #include "GuildMgr.h"
 #include "InventoryAction.h"
 #include "Item.h"
@@ -30,6 +31,7 @@
 #include "ObjectMgr.h"
 #include "PerfMonitor.h"
 #include "PetDefines.h"
+#include "PetSpellKinds.h"  // DarkChaos
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
@@ -174,26 +176,6 @@ constexpr uint32 SPELL_IMPROVED_HOWL_OF_TERROR = 30057;
 constexpr uint32 SPELL_NEMESIS = 63123;
 constexpr uint32 SPELL_INTENSITY = 18136;
 constexpr uint32 SPELL_NETHER_PROTECTION = 30302;
-
-// Some creature_template rows are Blizzard developer leftovers or placeholders that carry the tameable
-// flag but have no spawn in the world - e.g. 5596 "Twain Test Prop", a wolf family beast wearing a
-// dragon whelp model. No player can ever tame those, so bots should not end up with them either.
-bool HasCreatureSpawnRow(uint32 entry)
-{
-    static std::unordered_set<uint32> const spawnedEntries = []  // built once, at first use
-    {
-        std::unordered_set<uint32> entries;
-        for (auto const& itr : sObjectMgr->GetAllCreatureData())
-        {
-            CreatureData const& data = itr.second;
-            for (uint32 entry : DCCreatureSpawnEntries(data))
-                entries.insert(entry);
-        }
-        return entries;
-    }();
-
-    return spawnedEntries.find(entry) != spawnedEntries.end();
-}
 
 // DarkChaos ranks above Grand Master (tools/professions/spec/ranks.json in the core repo): the highest
 // profession skill a player of this level can have trained.
@@ -1229,6 +1211,11 @@ void PlayerbotFactory::Randomize(bool incremental)
 
     if (!incremental)
     {
+        // DarkChaos: a random hunter gets a new beast below. Without a save of the old one just before its delete, no
+        // late write can bring it back.
+        if (bot->getClass() == CLASS_HUNTER && sRandomPlayerbotMgr.IsRandomBot(bot))
+            DCBotStable::ClearPetSlot(bot);
+
         bot->RemovePet(nullptr, PET_SAVE_AS_CURRENT, true);
         bot->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT, true);
         // bot->SaveToDB(false, false);
@@ -1624,7 +1611,8 @@ void PlayerbotFactory::InitPetTalents()
         return;
     }
     std::map<uint32, std::vector<TalentEntry const*>> spells;
-    bool diveTypePet = (1LL << ci->family) & diveMask;
+    // DarkChaos: the families from 64 on walk, and have no place in the mask
+    bool diveTypePet = ci->family < 64 && ((1LL << ci->family) & diveMask);
 
     for (uint32 i = 0; i < sTalentStore.GetNumRows(); ++i)
     {
@@ -1644,6 +1632,8 @@ void PlayerbotFactory::InitPetTalents()
         bool dashClass = talentInfo->TalentID == 2119 || talentInfo->TalentID == 2207 || talentInfo->TalentID == 2111 ||
                          talentInfo->TalentID == 2109;
         if (dashClass && diveTypePet)
+            continue;
+        if (!DarkChaos::PetFamilyTalents::IsForFamily(talentInfo->TalentID, ci->family))
             continue;
         spells[talentInfo->Row].push_back(talentInfo);
     }
@@ -1685,7 +1675,7 @@ void PlayerbotFactory::InitPetTalents()
                 if (talentInfo->DependsOn)
                 {
                     bot->LearnPetTalent(pet->GetGUID(), talentInfo->DependsOn,
-                                        std::min(talentInfo->DependsOnRank, bot->GetFreeTalentPoints() - 1));
+                                        std::min<uint32>(talentInfo->DependsOnRank, pet->GetFreeTalentPoints() - 1));
                 }
                 bot->LearnPetTalent(pet->GetGUID(), talentInfo->TalentID, maxRank);
                 spells_row.erase(spells_row.begin() + index);
@@ -1695,7 +1685,8 @@ void PlayerbotFactory::InitPetTalents()
     else
     {
         uint32 spec = pet_family->petTalentType;
-        uint32 startPoints = pet->GetMaxTalentPointsForLevel(pet->GetLevel());
+        // Beast Mastery gives a pet more than the 20 points of the largest template.
+        uint32 startPoints = std::min<uint32>(maxTalentPoints, 20);
         while (startPoints > 1 && startPoints < 20 &&
                sPlayerbotAIConfig.ParsedHunterPetLinkOrder[spec][startPoints].size() == 0)
         {
@@ -1720,8 +1711,9 @@ void PlayerbotFactory::InitPetTalents()
                     }
                     if (talentInfo->DependsOn)
                     {
-                        bot->LearnPetTalent(pet->GetGUID(), talentInfo->DependsOn,
-                                            std::min(talentInfo->DependsOnRank, bot->GetFreeTalentPoints() - 1));
+                        bot->LearnPetTalent(
+                            pet->GetGUID(), talentInfo->DependsOn,
+                            std::min<uint32>(talentInfo->DependsOnRank, pet->GetFreeTalentPoints() - 1));
                     }
                     talentID = talentInfo->TalentID;
 
@@ -1747,6 +1739,19 @@ void PlayerbotFactory::InitPetTalents()
                 break;
             }
         }
+
+        // DarkChaos: the first points left go into the talent of its own family
+        if (TalentEntry const* own = sTalentStore.LookupEntry(DarkChaos::PetFamilyTalents::GetTalent(ci->family)))
+            for (uint32 rank = 0; rank < MAX_PET_TALENT_RANK && pet->GetFreeTalentPoints(); ++rank)
+                if (own->RankID[rank])
+                    bot->LearnPetTalent(pet->GetGUID(), own->TalentID, rank);
+
+        // The template is full: spend the points left from the last row up. LearnPetTalent refuses what is not allowed.
+        for (auto row = spells.rbegin(); row != spells.rend(); ++row)
+            for (TalentEntry const* talentInfo : row->second)
+                for (uint32 rank = 0; rank < MAX_PET_TALENT_RANK && pet->GetFreeTalentPoints(); ++rank)
+                    if (talentInfo->RankID[rank])
+                        bot->LearnPetTalent(pet->GetGUID(), talentInfo->TalentID, rank);
     }
     bot->SendTalentsInfoData(true);
 }
@@ -1758,6 +1763,11 @@ void PlayerbotFactory::InitPet()
     if (!pet && bot->GetPetStable() && bot->GetPetStable()->CurrentPet)
         return;
 
+    // DarkChaos: the bot of a player has a dismissed pet that it can call. Only random bots get a new one instead.
+    if (!pet && bot->GetPetStable() && bot->GetPetStable()->GetUnslottedHunterPet() &&
+        !sRandomPlayerbotMgr.IsRandomBot(bot))
+        return;
+
     if (!pet)
     {
         if (bot->getClass() != CLASS_HUNTER || bot->GetLevel() < 10)
@@ -1767,66 +1777,18 @@ void PlayerbotFactory::InitPet()
         if (!map)
             return;
 
-        std::vector<uint32> ids;
-
-        CreatureTemplateContainer const* creatures = sObjectMgr->GetCreatureTemplates();
-
-        for (CreatureTemplateContainer::const_iterator itr = creatures->begin(); itr != creatures->end(); ++itr)
-        {
-            if (!itr->second.IsTameable(bot->CanTameExoticPets()))
-                continue;
-
-            if (!HasCreatureSpawnRow(itr->first))
-                continue;
-
-            if (itr->second.minlevel > bot->GetLevel())
-                continue;
-
-            bool onlyWolf = sPlayerbotAIConfig.HunterWolfPet == 2 ||
-                            (sPlayerbotAIConfig.HunterWolfPet == 1 &&
-                             bot->GetLevel() >= sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL));
-            // Wolf only (for higher dps)
-            if (onlyWolf && itr->second.family != CREATURE_FAMILY_WOLF)
-                continue;
-
-            // Exclude configured pet families
-            if (std::find(sPlayerbotAIConfig.ExcludedHunterPetFamilies.begin(),
-                          sPlayerbotAIConfig.ExcludedHunterPetFamilies.end(),
-                          itr->second.family) != sPlayerbotAIConfig.ExcludedHunterPetFamilies.end())
-                continue;
-
-            ids.push_back(itr->first);
-        }
-
-        if (ids.empty())
-        {
-            LOG_ERROR("playerbots", "No pets available for bot {} ({} level)", bot->GetName().c_str(), bot->GetLevel());
-            return;
-        }
+        // DarkChaos: the core does not delete the old pet by itself any more, and every family has the same chance
+        DCBotStable::ClearPetSlot(bot);
 
         for (uint32 i = 0; i < 10; i++)
         {
-            uint32 index = urand(0, ids.size() - 1);
-            CreatureTemplate const* co = sObjectMgr->GetCreatureTemplate(ids[index]);
+            CreatureTemplate const* co = DCBotStable::PickBeast(bot);
             if (!co)
-                continue;
-            if (co->Name.size() > 21)
-                continue;
-            if (bot->GetPetStable() && bot->GetPetStable()->CurrentPet)
             {
-                auto petGuid = bot->GetPetStable()->CurrentPet.value(); // To correct the build warnin in VS
-                // bot->GetPetStable()->CurrentPet.value();
-                // bot->GetPetStable()->CurrentPet.reset();
-                bot->RemovePet(nullptr, PET_SAVE_AS_CURRENT);
-                bot->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT);
+                LOG_ERROR("playerbots", "No pets available for bot {} ({} level)", bot->GetName(), bot->GetLevel());
+                return;
             }
-            if (bot->GetPetStable() && bot->GetPetStable()->GetUnslottedHunterPet())
-            {
-                bot->GetPetStable()->UnslottedPets.clear();
-                bot->RemovePet(nullptr, PET_SAVE_AS_CURRENT);
-                bot->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT);
-            }
-            // }
+
             pet = bot->CreateTamedPetFrom(co->Entry, 0);
             if (!pet)
             {
@@ -1881,8 +1843,13 @@ void PlayerbotFactory::InitPet()
         {
             continue;
         }
+        if (DarkChaos::HasOtherOfKindOnAutocast(pet, spellInfo))  // DarkChaos: of each kind only one
+            continue;
+
         pet->ToggleAutocast(spellInfo, true);
     }
+
+    DCBotStable::Fill(bot);  // DarkChaos
 }
 
 void PlayerbotFactory::ClearSkills()

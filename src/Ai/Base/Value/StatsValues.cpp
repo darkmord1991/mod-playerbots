@@ -62,9 +62,8 @@ bool PetIsDeadValue::Calculate()
         if (!stable)
             return false;
 
-        return stable->CurrentPet || !stable->UnslottedPets.empty() ||
-               std::any_of(stable->StabledPets.begin(), stable->StabledPets.end(),
-                           [](Optional<PetStable::PetInfo> const& pet) { return pet.has_value(); });
+        // DarkChaos: a pet in the stable is not a dead pet, Revive Pet can not bring it back.
+        return stable->CurrentPet || !stable->UnslottedPets.empty();
     }
 
     if (bot->GetPetGUID() && !bot->GetPet())

@@ -7,6 +7,7 @@
 #ifndef PLAYERBOTS_MAGEACTIONS_H
 #define PLAYERBOTS_MAGEACTIONS_H
 
+#include "DCPetRestoreAction.h"
 #include "GenericSpellActions.h"
 #include "SharedDefines.h"
 #include "UseItemAction.h"
@@ -60,11 +61,11 @@ public:
     Unit* GetTarget() override;
 };
 
-class CastSummonWaterElementalAction : public CastBuffSpellAction
+class CastSummonWaterElementalAction : public DCPetRestoreAction
 {
 public:
     CastSummonWaterElementalAction(PlayerbotAI* botAI)
-        : CastBuffSpellAction(botAI, "summon water elemental") {}
+        : DCPetRestoreAction(botAI, "summon water elemental", DCPetMonitor::Restore::Summon) {}
 };
 
 // Boost Actions

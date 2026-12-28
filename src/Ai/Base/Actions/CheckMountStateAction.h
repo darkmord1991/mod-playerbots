@@ -43,6 +43,7 @@ public:
     bool Mount();
 
     static void CompleteDismount(Player* bot);
+    static void Dismount(Player* bot);
     static void LoadPreferredMounts();
 
 private:
@@ -56,8 +57,7 @@ private:
     static std::unordered_map<uint32, PreferredMountCache> mountCache;
     float CalculateDismountDistance() const;
     float CalculateMountDistance() const;
-    void Dismount();
-    void ClearStaleFlightFlags();
+    static void ClearStaleFlightFlags(Player* bot);
     bool StopForMountCast() const;
     void HoldForMountCast(uint32 spellId) const;
     bool ShouldFollowMasterMountState(Player* master, bool noAttackers, bool shouldMount) const;

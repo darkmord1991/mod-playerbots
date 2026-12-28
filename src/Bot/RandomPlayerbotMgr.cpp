@@ -23,6 +23,7 @@
 #include "DCBotMythicRun.h"  // DarkChaos
 #include "DCHinterlandQueueBalance.h"  // DarkChaos
 #include "DCHinterlandTactics.h"  // DarkChaos
+#include "DCPetMonitor.h"  // DarkChaos
 #include "DatabaseEnv.h"
 #include "Define.h"
 #include "FleeManager.h"
@@ -3811,6 +3812,7 @@ void RandomPlayerbotMgr::PrintStats()
     std::unordered_map<NewRpgStatus, int> rpgStatusCount;
     // static NewRpgStatistic rpgStasticTotal;
     std::unordered_map<uint32, int> zoneCount;
+    DCPetMonitor::Report pets;
     uint8 maxBotLevel = 0;
     for (PlayerBotMap::iterator i = playerBots.begin(); i != playerBots.end(); ++i)
     {
@@ -3858,6 +3860,8 @@ void RandomPlayerbotMgr::PrintStats()
         }
         if (bot->IsInCombat())
             ++combat;
+
+        pets.Add(bot);
 
         if (bot->isMoving())
             ++moving;
@@ -3985,6 +3989,7 @@ void RandomPlayerbotMgr::PrintStats()
 
     LOG_INFO("playerbots", "Bots engine:", dead);
     LOG_INFO("playerbots", "    Non-combat: {}, Combat: {}, Dead: {}", engine_noncombat, engine_combat, engine_dead);
+    pets.Print();
 }
 
 NewRpgStatistic RandomPlayerbotMgr::CollectQuestStats()

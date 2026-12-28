@@ -5,6 +5,7 @@
  */
 
 #include "WarlockActions.h"
+#include "DCPetRules.h"
 #include "Event.h"
 #include "Item.h"
 #include "ObjectGuid.h"
@@ -44,6 +45,12 @@ bool CastCurseOfAgonyOnAttackerAction::isUseful()
 
 // Checks if the bot's health is above a certain threshold, and if so, allows casting Life Tap
 bool CastLifeTapAction::isUseful() { return AI_VALUE2(uint8, "health", "self target") > sPlayerbotAIConfig.LowHealth; }
+
+// DarkChaos: kept for a demon that dies in a fight, where the full summon takes too long.
+bool CastFelDominationAction::isUseful()
+{
+    return (bot->IsInCombat() || !DCPetRules::IsRestoreOn(bot)) && CastBuffSpellAction::isUseful();
+}
 
 Value<Unit*>* CastBanishOnCcAction::GetTargetValue() { return context->GetValue<Unit*>("rti cc target"); }
 Value<Unit*>* CastFearOnCcAction::GetTargetValue() { return context->GetValue<Unit*>("rti cc target"); }

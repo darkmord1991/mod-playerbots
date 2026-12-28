@@ -8,6 +8,7 @@
 #define PLAYERBOTS_WARLOCKACTIONS_H
 
 #include "Action.h"
+#include "DCPetRestoreAction.h"
 #include "GenericSpellActions.h"
 #include "InventoryAction.h"
 #include "UseItemAction.h"
@@ -130,39 +131,45 @@ public:
 
 // Summoning Spells
 
-class CastSummonVoidwalkerAction : public CastBuffSpellAction
+class CastSummonVoidwalkerAction : public DCPetRestoreAction
 {
 public:
-    CastSummonVoidwalkerAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "summon voidwalker") {}
+    CastSummonVoidwalkerAction(PlayerbotAI* botAI)
+        : DCPetRestoreAction(botAI, "summon voidwalker", DCPetMonitor::Restore::Summon) {}
 };
 
-class CastSummonFelguardAction : public CastBuffSpellAction
+class CastSummonFelguardAction : public DCPetRestoreAction
 {
 public:
-    CastSummonFelguardAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "summon felguard") {}
+    CastSummonFelguardAction(PlayerbotAI* botAI)
+        : DCPetRestoreAction(botAI, "summon felguard", DCPetMonitor::Restore::Summon) {}
 };
 
-class CastSummonFelhunterAction : public CastBuffSpellAction
+class CastSummonFelhunterAction : public DCPetRestoreAction
 {
 public:
-    CastSummonFelhunterAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "summon felhunter") {}
+    CastSummonFelhunterAction(PlayerbotAI* botAI)
+        : DCPetRestoreAction(botAI, "summon felhunter", DCPetMonitor::Restore::Summon) {}
 };
 
-class CastSummonImpAction : public CastBuffSpellAction
+class CastSummonImpAction : public DCPetRestoreAction
 {
 public:
-    CastSummonImpAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "summon imp") {}
+    CastSummonImpAction(PlayerbotAI* botAI)
+        : DCPetRestoreAction(botAI, "summon imp", DCPetMonitor::Restore::Summon) {}
 };
 
-class CastSummonSuccubusAction : public CastBuffSpellAction
+class CastSummonSuccubusAction : public DCPetRestoreAction
 {
 public:
-    CastSummonSuccubusAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "summon succubus") {}
+    CastSummonSuccubusAction(PlayerbotAI* botAI)
+        : DCPetRestoreAction(botAI, "summon succubus", DCPetMonitor::Restore::Summon) {}
 };
 class CastFelDominationAction : public CastBuffSpellAction
 {
 public:
     CastFelDominationAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "fel domination") {}
+    bool isUseful() override;  // DarkChaos
 };
 
 // CC and Pet Spells

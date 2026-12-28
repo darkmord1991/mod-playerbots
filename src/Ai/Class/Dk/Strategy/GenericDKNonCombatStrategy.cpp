@@ -20,4 +20,6 @@ void GenericDKNonCombatStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
         new TriggerNode("horn of winter", { NextAction("horn of winter", 21.0f) }));
     triggers.push_back(
         new TriggerNode("bone shield", { NextAction("bone shield", 21.0f) }));
+    // DarkChaos
+    triggers.push_back(new TriggerNode("dc pet before fight", { NextAction("raise dead", ACTION_HIGH + 2) }));
 }

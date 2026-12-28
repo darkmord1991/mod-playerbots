@@ -7,6 +7,7 @@
 #ifndef PLAYERBOTS_DKACTIONS_H
 #define PLAYERBOTS_DKACTIONS_H
 
+#include "DCPetRestoreAction.h"
 #include "Event.h"
 #include "GenericSpellActions.h"
 
@@ -280,10 +281,11 @@ public:
     CastArmyOfTheDeadAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "army of the dead") {}
 };
 
-class CastRaiseDeadAction : public CastBuffSpellAction
+class CastRaiseDeadAction : public DCPetRestoreAction
 {
 public:
-    CastRaiseDeadAction(PlayerbotAI* botAI) : CastBuffSpellAction(botAI, "raise dead") {}
+    CastRaiseDeadAction(PlayerbotAI* botAI)
+        : DCPetRestoreAction(botAI, "raise dead", DCPetMonitor::Restore::Summon) {}
     virtual bool Execute(Event event) override;
 };
 

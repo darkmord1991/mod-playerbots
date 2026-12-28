@@ -12,6 +12,7 @@
 #include "NewRpgInfo.h"
 #include "Object.h"
 #include "ObjectMgr.h"
+#include "PetFamilyTalents.h"
 #include "PlayerbotDungeonRepository.h"
 #include "PlayerbotFactory.h"
 #include "PlayerbotGuildMgr.h"
@@ -1453,6 +1454,9 @@ std::vector<std::vector<uint32>> PlayerbotAIConfig::ParseTempPetTalentsOrder(uin
         // skip some duplicate spells like dash/dive
         if (talentInfo->TalentID == 2201 || talentInfo->TalentID == 2208 || talentInfo->TalentID == 2219 ||
             talentInfo->TalentID == 2203)
+            continue;
+        // DarkChaos: the templates count the places of the stock trees
+        if (DarkChaos::PetFamilyTalents::IsFamilyTalent(talentInfo->TalentID))
             continue;
 
         spells.push_back(talentInfo);
