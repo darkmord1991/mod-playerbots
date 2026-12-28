@@ -71,7 +71,8 @@ bool GrobbulusCloudTrigger::IsActive()
             spell = boss->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
 
         if (spell)
-            poison_cloud_casting = NaxxSpellIds::MatchesAnySpellId(spell->GetSpellInfo(), {NaxxSpellIds::PoisonCloud});
+            poison_cloud_casting = NaxxSpellIds::MatchesAnySpellId(spell->GetSpellInfo(),
+                {NaxxSpellIds::PoisonCloud, NaxxSpellIds::PoisonCloud160});
 
     }
     if (!poison_cloud_casting && last_cloud_ms != 0 && now - last_cloud_ms < CloudRotationDelayMs)

@@ -19,6 +19,7 @@
 #include "MCStrategy.h"
 #include "MagStrategy.h"
 #include "MopCommonStrategy.h"
+#include "Naxx160Strategy.h"
 #include "NaxxStrategy.h"
 #include "OSStrategy.h"
 #include "OnyStrategy.h"
@@ -78,6 +79,9 @@ public:
         creators["cata-tofw"] = &RaidStrategyContext::cata_tofw;  // Throne of the Four Winds
         creators["cata-bot"] = &RaidStrategyContext::cata_bot;  // The Bastion of Twilight
         creators["cata-bwd"] = &RaidStrategyContext::cata_bwd;  // Blackwing Descent
+
+        // Old raids at a new level (DarkChaos)
+        creators["naxx160"] = &RaidStrategyContext::naxx160;  // Naxxramas, level 160
     }
 
 private:
@@ -116,6 +120,7 @@ private:
     static Strategy* cata_tofw(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "cata-tofw"); }
     static Strategy* cata_bot(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "cata-bot"); }
     static Strategy* cata_bwd(PlayerbotAI* botAI) { return new MopDungeonCommonStrategy(botAI, "cata-bwd"); }
+    static Strategy* naxx160(PlayerbotAI* botAI) { return new RaidNaxx160Strategy(botAI); }
 };
 
 #endif

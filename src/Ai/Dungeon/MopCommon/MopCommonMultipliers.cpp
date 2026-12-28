@@ -14,6 +14,7 @@
 #include "MopCommonShared.h"
 #include "MovementActions.h"
 #include "Playerbots.h"
+#include "PriestActions.h"
 #include "ReachTargetActions.h"
 
 using namespace MopDungeonBots;
@@ -27,6 +28,13 @@ bool IsOtherMovement(Action* action)
         return false;
 
     return dynamic_cast<MovementAction*>(action) || dynamic_cast<CastReachTargetSpellAction*>(action);
+}
+
+// A shield works also where heals do nothing.
+bool IsShield(Action* action)
+{
+    return dynamic_cast<CastPowerWordShieldOnPartyAction*>(action) ||
+           dynamic_cast<CastPowerWordShieldOnNotFullAction*>(action);
 }
 
 // Would the action take back the boss that the other tank has to keep for now? Taunts at adds stay allowed.
@@ -49,6 +57,10 @@ bool IsUnwantedTaunt(Player* bot, Action* action)
 
 float MopMovementMultiplier::GetValue(Action* action)
 {
+    // The spell that steers a creature of the encounter ends with the first step.
+    if (IsSteering(bot))
+        return dynamic_cast<MopSteerAction*>(action) ? 1.0f : 0.0f;
+
     // Keeping apart from the others is the least of the encounter moves.
     if (!IsOtherMovement(action) && !dynamic_cast<MopLooseGroupAction*>(action))
         return 1.0f;
@@ -78,6 +90,9 @@ float MopMovementMultiplier::GetValue(Action* action)
 
 float MopTargetMultiplier::GetValue(Action* action)
 {
+    if (IsHealingHeld(bot) && dynamic_cast<CastHealingSpellAction*>(action) && !IsShield(action))
+        return 0.0f;
+
     if (dynamic_cast<CurePartyMemberAction*>(action) || dynamic_cast<CastCureSpellAction*>(action))
         return IsDispelForbidden(bot) ? 0.0f : 1.0f;
 

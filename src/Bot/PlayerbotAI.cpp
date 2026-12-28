@@ -2760,6 +2760,9 @@ static std::unordered_map<uint32, std::string> const& GetInstanceStrategies()
         {754, "cata-tofw"},    // Throne of the Four Winds
         {671, "cata-bot"},     // The Bastion of Twilight
         {669, "cata-bwd"},     // Blackwing Descent
+
+        // DarkChaos: old raids at a new level
+        {2921, "naxx160"},     // Naxxramas, level 160
     };
 
     return instanceStrategies;

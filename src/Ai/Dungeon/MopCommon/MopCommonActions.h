@@ -21,6 +21,8 @@ protected:
     bool WalkTo(Position const& spot);
     // A straight line through the air, for a bot that floats.
     bool FlyTo(Position const& spot);
+    // Up to a creature with a spell click or a gameobject, and uses it.
+    bool WalkToAndUse(WorldObject* target);
 };
 
 class MopAvoidHazardAction : public MopMovementAction
@@ -86,6 +88,14 @@ class MopUseObjectAction : public MopMovementAction
 {
 public:
     MopUseObjectAction(PlayerbotAI* botAI) : MopMovementAction(botAI, "mop use object") {}
+    bool Execute(Event event) override;
+};
+
+// Takes control of a creature of the encounter, and fights with it: see SteerRule.
+class MopSteerAction : public MopMovementAction
+{
+public:
+    MopSteerAction(PlayerbotAI* botAI) : MopMovementAction(botAI, "mop steer") {}
     bool Execute(Event event) override;
 };
 

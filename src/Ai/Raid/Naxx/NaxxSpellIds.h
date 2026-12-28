@@ -16,6 +16,7 @@ namespace NaxxSpellIds
     // Heigan
     static constexpr uint32 Eruption10 = 29371;      // cast by the floor gameobjects, not by the boss
     static constexpr uint32 PlagueCloud = 29350;     // 45s self-channel while Heigan is on his platform (fast dance)
+    static constexpr uint32 PlagueCloud160 = 947093; // the raid of level 160 (map 2921)
     static constexpr uint32 TeleportSelf = 30211;
 /*
     SPELL_SPELL_DISRUPTION          = 29310,
@@ -26,13 +27,16 @@ namespace NaxxSpellIds
 
     // Grobbulus
     static constexpr uint32 PoisonCloud = 28240;
+    static constexpr uint32 PoisonCloud160 = 947129;
 
     // Thaddius polarity
     static constexpr uint32 PositiveCharge10 = 28059;
     static constexpr uint32 PositiveCharge25 = 28062;
+    static constexpr uint32 PositiveCharge160 = 947029;
     static constexpr uint32 PositiveChargeStack = 29659;
     static constexpr uint32 NegativeCharge10 = 28084;
     static constexpr uint32 NegativeCharge25 = 28085;
+    static constexpr uint32 NegativeCharge160 = 947031;
     static constexpr uint32 NegativeChargeStack = 29660;
 /*
     SPELL_MAGNETIC_PULL                 = 28337,
@@ -104,6 +108,7 @@ namespace NaxxSpellIds
     static constexpr uint32 LocustSwarm10 = 28785;
     static constexpr uint32 LocustSwarm10Alt = 28786;
     static constexpr uint32 LocustSwarm25 = 54021;  // 25-man Locust Swarm
+    static constexpr uint32 LocustSwarm160 = 947078;
 /*
     SPELL_IMPALE                    = 28783,
     SPELL_LOCUST_SWARM              = 28785,

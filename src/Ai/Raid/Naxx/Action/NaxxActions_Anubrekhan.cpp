@@ -60,6 +60,10 @@ bool AnubrekhanChooseTargetAction::Execute(Event /*event*/)
 
 bool AnubrekhanPositionAction::Execute(Event /*event*/)
 {
+    // On map 2921 (level 160) the others get out of the swarm by a row of VanillaRulesNaxxramas.cpp.
+    if (bot->GetMapId() != MAP_NAXXRAMAS && !PlayerbotAI::IsMainTank(bot))
+        return false;
+
     Unit* boss = AI_VALUE2(Unit*, "find target", "anub'rekhan");
     if (!boss)
         return false;

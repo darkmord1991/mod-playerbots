@@ -39,7 +39,8 @@ enum RoleMask : uint8
 // A creature to keep away from that the generic AoE avoidance does not see (a scripted explosion, an add that hunts one
 // player). needAura: only while the creature carries it. onlyWhenItsVictim: only the player it attacks runs. botAura:
 // only a bot that carries this aura in botAuraStacks or more runs (a mark, a chase). perScale: the creature grows; the
-// radius is keepRadius plus this much for each point of its scale.
+// radius is keepRadius plus this much for each point of its scale. byReach: its combat reach grows instead, and the
+// radius is keepRadius plus that.
 struct HazardRule
 {
     uint32 entry;
@@ -50,6 +51,7 @@ struct HazardRule
     uint32 botAura = 0;
     uint8 botAuraStacks = 1;
     float perScale = 0.0f;
+    bool byReach = false;
 };
 
 // A spell round the caster that people run out of: while it casts or channels castSpell, or while warnAura on it has
@@ -122,7 +124,8 @@ struct LooseGroupRule
 // it drops that one as well (a shut door). onlyInCombat: only adds that are in the fight already, not those of the next
 // pack. sameTarget: all bots hit the same one, the add with the least health; otherwise each takes the nearest.
 // offTankOnly: not the tank whom bossEntry attacks; he would pull the boss along. range: only adds this near, for those
-// that stand between packs not pulled yet.
+// that stand between packs not pulled yet. ownAura: not for a bot that carries this aura in ownStacks or more (the mark
+// of that enemy, which makes everybody near it turn to another one for a while).
 struct PriorityAddRule
 {
     uint32 bossEntry;
@@ -135,6 +138,8 @@ struct PriorityAddRule
     bool sameTarget = false;
     bool offTankOnly = false;
     float range = 60.0f;
+    uint32 ownAura = 0;
+    uint8 ownStacks = 1;
 };
 
 // Nobody of these roles hits the unit while it carries aura (reflection, a shield that heals it, a punished stance).
@@ -229,6 +234,34 @@ struct KeepAuraRule
     uint8 members;
 };
 
+// No heal works on whoever carries the aura. The healers wait with every spell but shields until it has remainingMs or
+// less to run, so that the heals land when it ends.
+struct HealWindowRule
+{
+    uint32 aura;
+    int32 remainingMs;
+};
+
+// Creatures of the encounter that players steer. During the fight a bot clicks the nearest clickEntry, which gives him
+// a free steeredEntry for as long as controlAura lasts; he does nothing else in that time. He sends it at the boss,
+// lets it taunt him under its shield and strike. Every such creature gets a bot, a tank without the boss first and then
+// those who fight from a distance. The next one starts pauseMs after the one before: they must not all get free
+// together.
+struct SteerRule
+{
+    uint32 bossEntry;
+    uint32 clickEntry;
+    uint32 steeredEntry;
+    uint32 controlAura;
+    int32 pauseMs;
+    uint32 taunt;
+    uint32 tauntCooldownMs;
+    uint32 shield;
+    uint32 shieldCooldownMs;
+    uint32 strike;
+    uint32 strikeCooldownMs;
+};
+
 // Where a mechanic that fits no row sends the bot now. straight: a line through the air instead of a path. hold: no new
 // step; the bot stays, or ends the step that runs, and nothing else moves it.
 struct SpecialSpot
@@ -261,6 +294,8 @@ struct DungeonRules
     std::span<IgnoreRule const> ignores = {};
     std::span<TankSplitRule const> tankSplits = {};
     std::span<KeepAuraRule const> keepAuras = {};
+    std::span<HealWindowRule const> healWindows = {};
+    std::span<SteerRule const> steers = {};
     SpecialSpotFinder specialSpot = nullptr;
 };
 
@@ -304,6 +339,9 @@ extern DungeonRules const RULES_LEGION_ANTORUS;                         // 1712,
 extern DungeonRules const RULES_CATA_TOFW;                              // 754, cata-tofw
 extern DungeonRules const RULES_CATA_BOT;                               // 671, cata-bot
 extern DungeonRules const RULES_CATA_BWD;                               // 669, cata-bwd
+
+// Naxxramas of level 160, strategy class Naxx160Strategy in Ai/Raid/Naxx.
+extern DungeonRules const RULES_NAXXRAMAS_160;                          // 2921, naxx160
 
 DungeonRules const* GetDungeonRules(uint32 mapId);
 DungeonRules const* GetDungeonRules(std::string const& strategy);

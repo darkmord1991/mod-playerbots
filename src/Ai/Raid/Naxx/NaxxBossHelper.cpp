@@ -53,7 +53,7 @@ bool HeiganBossHelper::UpdateBossAI()
     // Fast dance: Heigan teleports onto his platform, stops attacking (REACT_PASSIVE) and, one second later,
     // channels Plague Cloud for the rest of the phase. The aura is authoritative; "on the platform without a
     // victim" only bridges that first second (and a possibly interrupted channel).
-    Aura* plagueCloud = _unit->GetAura(NaxxSpellIds::PlagueCloud);
+    Aura* plagueCloud = NaxxSpellIds::GetAnyAura(_unit, {NaxxSpellIds::PlagueCloud, NaxxSpellIds::PlagueCloud160});
     bool idleOnPlatform = !_unit->GetVictim() && _unit->IsWithinDist2d(PlatformX, PlatformY, PlatformRadius);
 
     HeiganFightRegistry& registry = GetHeiganFightRegistry();

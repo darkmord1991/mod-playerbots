@@ -58,6 +58,8 @@ constexpr DungeonRules const* ALL_RULES[] = {
     &RULES_LEGION_THE_NIGHTHOLD, &RULES_LEGION_TOMB_OF_SARGERAS, &RULES_LEGION_ANTORUS,
     // Cataclysm raids
     &RULES_CATA_TOFW, &RULES_CATA_BOT, &RULES_CATA_BWD,
+    // Level 160
+    &RULES_NAXXRAMAS_160,
 };
 
 float ToRadians(float degrees) { return degrees * float(M_PI) / 180.0f; }
@@ -419,7 +421,7 @@ ObjectGuid FindHazardGuid(Player* bot)
         {
             rows.push_back(&rule);
             entries.push_back(rule.entry);
-            range = std::max(range, rule.perScale > 0.0f ? BOSS_SCAN : rule.keepRadius);
+            range = std::max(range, rule.perScale > 0.0f || rule.byReach ? BOSS_SCAN : rule.keepRadius);
         }
 
     Creature* deepest = nullptr;
@@ -443,7 +445,8 @@ ObjectGuid FindHazardGuid(Player* bot)
 
 float GetHazardRadius(Creature* hazard, HazardRule const& rule)
 {
-    return rule.keepRadius + rule.perScale * hazard->GetObjectScale();
+    return rule.keepRadius + rule.perScale * hazard->GetObjectScale() +
+           (rule.byReach ? hazard->GetCombatReach() : 0.0f);
 }
 
 // Of several rows for one entry the one with the widest circle counts.
@@ -727,7 +730,8 @@ ObjectGuid FindPriorityAddGuid(Player* bot)
     {
         if (!(rule.roles & role) ||
             (rule.bossEntry &&
-             !PickEngagedBoss(bot, creatures, rule.bossEntry, 0, rule.bossAura, rule.minStacks)))
+             !PickEngagedBoss(bot, creatures, rule.bossEntry, 0, rule.bossAura, rule.minStacks)) ||
+            (rule.ownAura && GetSpellStacks(bot, rule.ownAura) >= rule.ownStacks))
             continue;
 
         if (rule.offTankOnly)
@@ -1009,6 +1013,83 @@ bool IsDispelForbidden(Player* bot)
         }
 
     return false;
+}
+
+bool IsHealingHeld(Player* bot)
+{
+    if (DungeonRules const* rules = GetDungeonRules(bot->GetMapId()))
+        for (HealWindowRule const& rule : rules->healWindows)
+            if (Aura const* aura = GetSpellAura(bot, rule.aura))
+                if (aura->GetDuration() > rule.remainingMs)
+                    return true;
+
+    return false;
+}
+
+SteerRule const* FindSteerRule(Player* bot, Creature* creature)
+{
+    if (DungeonRules const* rules = GetDungeonRules(bot->GetMapId()))
+        for (SteerRule const& rule : rules->steers)
+            if (rule.steeredEntry == creature->GetEntry() || rule.clickEntry == creature->GetEntry())
+                return &rule;
+
+    return nullptr;
+}
+
+bool IsSteering(Player* bot)
+{
+    Creature* steered = bot->GetCharm() ? bot->GetCharm()->ToCreature() : nullptr;
+    return steered && FindSteerRule(bot, steered);
+}
+
+ObjectGuid FindSteerGuid(Player* bot)
+{
+    if (IsSteering(bot))
+        return bot->GetCharm()->GetGUID();
+
+    DungeonRules const* rules = GetDungeonRules(bot->GetMapId());
+    if (!rules || rules->steers.empty() || !bot->IsInCombat() || !HasRole(bot, ROLE_TANK | ROLE_RANGED))
+        return ObjectGuid::Empty;
+
+    for (SteerRule const& rule : rules->steers)
+    {
+        Creature* boss = FindEngagedBoss(bot, rule.bossEntry);
+        if (!boss)
+            continue;
+
+        // Somebody has just taken one: the next one waits.
+        std::list<Creature*> free = GetLiving(bot, rule.steeredEntry, BOSS_SCAN);
+        bool const isTooEarly = std::any_of(free.begin(), free.end(), [&rule](Creature* creature)
+        {
+            Aura const* control = creature->GetAura(rule.controlAura);
+            return control && control->GetMaxDuration() - control->GetDuration() < rule.pauseMs;
+        });
+        free.remove_if([](Creature* creature) { return creature->IsCharmed(); });
+        if (isTooEarly || free.empty())
+            continue;
+
+        // One bot at a time goes: tanks, damage dealers, healers, and whom the boss strikes only if nobody else can.
+        auto const rank = [boss](Player* player)
+        {
+            uint8 const role = GetRole(player);
+            uint8 const place = role == ROLE_TANK ? 0 : role == ROLE_RANGED_DPS ? 1 : 2;
+            return std::pair(uint8(place + (boss->GetVictim() == player ? 3 : 0)), player->GetGUID());
+        };
+        auto const own = rank(bot);
+        std::vector<Player*> const members = GetOtherMembers(bot);
+        bool const isMyTurn = std::none_of(members.begin(), members.end(), [&](Player* member)
+        {
+            return HasRole(member, ROLE_TANK | ROLE_RANGED) && GET_PLAYERBOT_AI(member) && !member->GetCharmGUID() &&
+                   !member->HasUnitState(UNIT_STATE_LOST_CONTROL) && rank(member) < own;
+        });
+        if (!isMyTurn)
+            continue;
+
+        if (Creature* object = bot->FindNearestCreature(rule.clickEntry, BOSS_SCAN))
+            return object->GetGUID();
+    }
+
+    return ObjectGuid::Empty;
 }
 
 ObjectGuid FindUseGuid(Player* bot)

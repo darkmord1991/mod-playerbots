@@ -85,6 +85,7 @@ public:
         creators["mop tank swap boss"] = &MopDungeonCommonValueContext::tank_swap_boss;
         creators["mop control add"] = &MopDungeonCommonValueContext::control_add;
         creators["mop hold fire"] = &MopDungeonCommonValueContext::hold_fire;
+        creators["mop steer"] = &MopDungeonCommonValueContext::steer;
     }
 
 private:
@@ -137,6 +138,10 @@ private:
     static UntypedValue* hold_fire(PlayerbotAI* botAI)
     {
         return new MopGuidValue(botAI, "mop hold fire", &MopDungeonBots::FindHoldFireGuid, 100);
+    }
+    static UntypedValue* steer(PlayerbotAI* botAI)
+    {
+        return new MopGuidValue(botAI, "mop steer", &MopDungeonBots::FindSteerGuid, 500);
     }
 };
 

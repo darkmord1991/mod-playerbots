@@ -13,6 +13,7 @@
 
 void MopDungeonCommonStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
 {
+    triggers.push_back(new TriggerNode("mop steer", {NextAction("mop steer", ACTION_EMERGENCY + 9)}));
     triggers.push_back(new TriggerNode("mop hold fire", {NextAction("mop hold fire", ACTION_EMERGENCY + 8)}));
     triggers.push_back(new TriggerNode("mop safe zone", {NextAction("mop enter safe zone", ACTION_EMERGENCY + 7)}));
     triggers.push_back(

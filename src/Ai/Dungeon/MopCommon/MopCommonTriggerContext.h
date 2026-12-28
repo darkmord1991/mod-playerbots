@@ -28,6 +28,7 @@ public:
         creators["mop tank swap"] = &MopDungeonCommonTriggerContext::tank_swap;
         creators["mop control add"] = &MopDungeonCommonTriggerContext::control_add;
         creators["mop hold fire"] = &MopDungeonCommonTriggerContext::hold_fire;
+        creators["mop steer"] = &MopDungeonCommonTriggerContext::steer;
     }
 
 private:
@@ -53,6 +54,7 @@ private:
         return new MopGuidTrigger(ai, "mop control add", "mop control add");
     }
     static Trigger* hold_fire(PlayerbotAI* ai) { return new MopGuidTrigger(ai, "mop hold fire", "mop hold fire"); }
+    static Trigger* steer(PlayerbotAI* ai) { return new MopGuidTrigger(ai, "mop steer", "mop steer"); }
 };
 
 #endif

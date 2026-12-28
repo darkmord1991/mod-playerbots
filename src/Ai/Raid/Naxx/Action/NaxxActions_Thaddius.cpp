@@ -36,13 +36,13 @@ bool ThaddiusAttackNearestPetAction::Execute(Event /*event*/)
     if (PlayerbotAI::IsTank(bot) && AI_VALUE2(bool, "has aggro", "current target"))
     {
         std::pair<float, float> posForTank = helper.PetPhaseGetPosForTank();
-        return MoveTo(MAP_NAXXRAMAS, posForTank.first, posForTank.second, helper.tankPosZ, false, false, false, false,
+        return MoveTo(bot->GetMapId(), posForTank.first, posForTank.second, helper.tankPosZ, false, false, false, false,
                       MovementPriority::MOVEMENT_COMBAT);
     }
     if (PlayerbotAI::IsRanged(bot))
     {
         std::pair<float, float> posForRanged = helper.PetPhaseGetPosForRanged();
-        return MoveTo(MAP_NAXXRAMAS, posForRanged.first, posForRanged.second, helper.tankPosZ, false, false, false,
+        return MoveTo(bot->GetMapId(), posForRanged.first, posForRanged.second, helper.tankPosZ, false, false, false,
                       false, MovementPriority::MOVEMENT_COMBAT);
     }
     return false;
@@ -119,13 +119,15 @@ bool ThaddiusMovePolarityAction::Execute(Event /*event*/)
     };
     uint32 idx;
     if (NaxxSpellIds::HasAnyAura(bot,
-            {NaxxSpellIds::NegativeCharge10, NaxxSpellIds::NegativeCharge25, NaxxSpellIds::NegativeChargeStack}) ||
+            {NaxxSpellIds::NegativeCharge10, NaxxSpellIds::NegativeCharge25, NaxxSpellIds::NegativeCharge160,
+             NaxxSpellIds::NegativeChargeStack}) ||
         botAI->HasAura("negative charge", bot, false, false, -1, true))
     {
         idx = 0;
     }
     else if (NaxxSpellIds::HasAnyAura(bot,
-                 {NaxxSpellIds::PositiveCharge10, NaxxSpellIds::PositiveCharge25, NaxxSpellIds::PositiveChargeStack}) ||
+                 {NaxxSpellIds::PositiveCharge10, NaxxSpellIds::PositiveCharge25, NaxxSpellIds::PositiveCharge160,
+                  NaxxSpellIds::PositiveChargeStack}) ||
              botAI->HasAura("positive charge", bot, false, false, -1, true))
     {
         idx = 1;

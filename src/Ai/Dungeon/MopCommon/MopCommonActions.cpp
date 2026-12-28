@@ -17,12 +17,15 @@
 #include "Pet.h"
 #include "Playerbots.h"
 #include "Timer.h"
+#include "UnitAI.h"
 
 using namespace MopDungeonBots;
 
 namespace
 {
 constexpr float USE_DISTANCE = 4.0f;
+// A steered creature that gets free in less time than this leaves the boss to the others.
+constexpr int32 STEER_LAST_TAUNT_MS = 3000;
 constexpr uint32 LOOSE_STEP_PAUSE_MS = 8000;
 
 std::string GetTauntSpell(Player* bot)
@@ -64,6 +67,26 @@ bool MopMovementAction::FlyTo(Position const& spot)
     AI_VALUE(LastMovement&, "last movement")
         .Set(bot->GetMapId(), spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ(), bot->GetOrientation(),
              MovementPriority::MOVEMENT_FORCED);
+    return true;
+}
+
+bool MopMovementAction::WalkToAndUse(WorldObject* target)
+{
+    if (bot->GetDistance(target) > USE_DISTANCE)
+    {
+        // Up to it, not into it.
+        float const angle = target->GetAngle(bot);
+        float const distance = target->GetObjectSize() + bot->GetObjectSize() + USE_DISTANCE - 1.0f;
+        return WalkTo(Position(target->GetPositionX() + std::cos(angle) * distance,
+                               target->GetPositionY() + std::sin(angle) * distance, target->GetPositionZ()));
+    }
+
+    bot->InterruptNonMeleeSpells(false);
+    if (Creature* creature = target->ToCreature())
+        creature->HandleSpellClick(bot);
+    else if (GameObject* object = target->ToGameObject())
+        object->Use(bot);
+
     return true;
 }
 
@@ -191,24 +214,65 @@ bool MopUseObjectAction::Execute(Event /*event*/)
     Creature* creature = guid.IsAnyTypeCreature() ? botAI->GetCreature(guid) : nullptr;
     GameObject* object = guid.IsGameObject() ? botAI->GetGameObject(guid) : nullptr;
     WorldObject* target = creature ? static_cast<WorldObject*>(creature) : object;
-    if (!target)
+    return target && WalkToAndUse(target);
+}
+
+bool MopSteerAction::Execute(Event /*event*/)
+{
+    Creature* creature = botAI->GetCreature(AI_VALUE(ObjectGuid, "mop steer"));
+    SteerRule const* rule = creature ? FindSteerRule(bot, creature) : nullptr;
+    if (!rule)
         return false;
 
-    if (bot->GetDistance(target) > USE_DISTANCE)
+    if (creature->GetEntry() == rule->clickEntry)
     {
-        // Up to it, not into it.
-        float const angle = target->GetAngle(bot);
-        float const distance = target->GetObjectSize() + bot->GetObjectSize() + USE_DISTANCE - 1.0f;
-        return WalkTo(Position(target->GetPositionX() + std::cos(angle) * distance,
-                               target->GetPositionY() + std::sin(angle) * distance, target->GetPositionZ()));
+        // The value is a look old: a second click would break the spell of the first one.
+        if (IsSteering(bot))
+            return true;
+
+        // Nor does the spell begin while he walks.
+        if (bot->GetDistance(creature) <= USE_DISTANCE && bot->isMoving())
+            bot->StopMoving();
+
+        return WalkToAndUse(creature);
     }
 
-    bot->InterruptNonMeleeSpells(false);
-    if (creature)
-        creature->HandleSpellClick(bot);
-    else
-        object->Use(bot);
+    Creature* boss = FindEngagedBoss(bot, rule->bossEntry);
+    Aura const* control = creature->GetAura(rule->controlAura);
+    if (!boss || !control)
+        return true;
 
+    if (creature->GetVictim() != boss ||
+        creature->GetMotionMaster()->GetMotionSlotType(MOTION_SLOT_ACTIVE) == NULL_MOTION_TYPE)
+    {
+        creature->GetMotionMaster()->Clear();
+        creature->GetMotionMaster()->MoveChase(boss);
+        creature->GetAI()->AttackStart(boss);
+    }
+
+    if (!creature->IsWithinMeleeRange(boss))
+        return true;
+
+    auto const use = [creature](Unit* target, uint32 spell, uint32 cooldownMs)
+    {
+        if (creature->GetSpellHistory()->HasCooldown(spell))
+            return;
+
+        creature->CastSpell(target, spell, true);
+        creature->GetSpellHistory()->AddCooldown(spell, 0, Milliseconds(cooldownMs));
+    };
+
+    // Not while another one holds him behind his shield, nor just before this one gets free.
+    Unit* victim = boss->GetVictim();
+    bool const isHeld = victim && victim->GetEntry() == rule->steeredEntry && victim->HasAura(rule->shield);
+    if (!isHeld && control->GetDuration() > STEER_LAST_TAUNT_MS &&
+        !creature->GetSpellHistory()->HasCooldown(rule->taunt))
+    {
+        use(creature, rule->shield, rule->shieldCooldownMs);
+        use(boss, rule->taunt, rule->tauntCooldownMs);
+    }
+
+    use(boss, rule->strike, rule->strikeCooldownMs);
     return true;
 }
 

@@ -28,6 +28,7 @@ public:
         creators["mop tank swap"] = &MopDungeonCommonActionContext::tank_swap;
         creators["mop control add"] = &MopDungeonCommonActionContext::control_add;
         creators["mop hold fire"] = &MopDungeonCommonActionContext::hold_fire;
+        creators["mop steer"] = &MopDungeonCommonActionContext::steer;
     }
 
 private:
@@ -44,6 +45,7 @@ private:
     static Action* tank_swap(PlayerbotAI* botAI) { return new MopTankSwapAction(botAI); }
     static Action* control_add(PlayerbotAI* botAI) { return new MopControlAddAction(botAI); }
     static Action* hold_fire(PlayerbotAI* botAI) { return new MopHoldFireAction(botAI); }
+    static Action* steer(PlayerbotAI* botAI) { return new MopSteerAction(botAI); }
 };
 
 #endif

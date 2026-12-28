@@ -139,6 +139,15 @@ SpecialSpot FindSpecialSpot(Player* bot, SpecialSpot const& last);
 // A member carries an aura that must not end yet: see KeepAuraRule.
 bool IsDispelForbidden(Player* bot);
 
+// Heals do nothing now: see HealWindowRule.
+bool IsHealingHeld(Player* bot);
+
+// What the bot has to do with the creatures that players steer: the one it steers, or the object it has to click now.
+ObjectGuid FindSteerGuid(Player* bot);
+SteerRule const* FindSteerRule(Player* bot, Creature* creature);
+// The bot steers such a creature: everything else it did would break the spell.
+bool IsSteering(Player* bot);
+
 // The other living members of the bot's group on its map.
 std::vector<Player*> GetOtherMembers(Player* bot);
 }  // namespace MopDungeonBots

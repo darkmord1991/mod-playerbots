@@ -596,6 +596,16 @@ namespace
         spec.maxLevel = std::min(spec.maxLevel + shift, LEVEL_SLOTS - 1);
     }
 
+    // The first difficulty that the raid has. Naxxramas of level 160 (map 2921) has only the third.
+    Difficulty RaidDifficulty(uint32 mapId)
+    {
+        for (uint8 difficulty = RAID_DIFFICULTY_10MAN_NORMAL; difficulty < MAX_RAID_DIFFICULTY; ++difficulty)
+            if (GetMapDifficultyData(mapId, Difficulty(difficulty)))
+                return Difficulty(difficulty);
+
+        return RAID_DIFFICULTY_10MAN_NORMAL;
+    }
+
     void AddTemplate(std::vector<RunSpec>& out, Config const& cfg, TemplateSources const& sources,
         DCBotRunEngine::Dungeon const& dungeon, Difficulty difficulty, uint8 keystoneLevel, uint32 contentLevel)
     {
@@ -697,7 +707,7 @@ namespace
             {
                 // The raid strategies fight the bosses; they attach by map only with this on.
                 if (sPlayerbotAIConfig.ApplyInstanceStrategies)
-                    AddTemplate(sTemplates, cfg, sources, dungeon, RAID_DIFFICULTY_10MAN_NORMAL, 0,
+                    AddTemplate(sTemplates, cfg, sources, dungeon, RaidDifficulty(dungeon.mapId), 0,
                         dungeon.normalLevel);
                 continue;
             }
@@ -808,13 +818,15 @@ namespace
         return reset - GameTime::GetGameTime().count() < time_t(limitMinutes) * MINUTE;
     }
 
-    // A start command's dungeon: a catalogue token or a map id, at a difficulty, without a keystone.
+    // A start command's dungeon: a catalogue token or a map id, at a difficulty, without a keystone. A raid has one
+    // template, and "normal" means that one.
     RunSpec const* FindTemplate(Config const& cfg, std::string const& which, Difficulty difficulty)
     {
         std::string const key = Lowered(which);
         for (RunSpec const& spec : Templates(cfg))
         {
-            if (spec.keystoneLevel || spec.difficulty != difficulty)
+            Difficulty const mode = spec.raid ? DUNGEON_DIFFICULTY_NORMAL : spec.difficulty;
+            if (spec.keystoneLevel || mode != difficulty)
                 continue;
 
             if (Lowered(spec.token) == key || std::to_string(spec.mapId) == key)
