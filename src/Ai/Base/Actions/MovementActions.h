@@ -197,7 +197,9 @@ protected:
     bool Flee(Unit* target);
     void ClearIdleState();
     void UpdateMovementState();
-    bool MoveAway(Unit* target, float distance = sPlayerbotAIConfig.FleeDistance, bool backwards = false);
+    // keepLevel: in a dungeon, no step over a ledge or down to the floor below; false if no other direction is left.
+    bool MoveAway(Unit* target, float distance = sPlayerbotAIConfig.FleeDistance, bool backwards = false,
+                  bool keepLevel = false);
     bool MoveFromGroup(float distance);
     bool Move(float angle, float distance);
     bool GetRandomPointInCone(Position const& origin, float orientation, float halfArc, float minDistance,

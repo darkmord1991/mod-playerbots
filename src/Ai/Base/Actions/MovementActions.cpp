@@ -1523,10 +1523,21 @@ static void SnapFleeSpotToNavMesh(Unit* bot, Unit* target, float& x, float& y, f
 
 // Moves away from the target. It starts at the angle directly away from the target, and then
 // tries angles in PI/8 steps on the two sides until it finds a valid move.
-bool MovementAction::MoveAway(Unit* target, float distance, bool backwards)
+bool MovementAction::MoveAway(Unit* target, float distance, bool backwards, bool keepLevel)
 {
     if (!target)
         return false;
+
+    // A spot that the collision check refused can lie over a ledge, and one that it accepted can lie on the floor
+    // below (steeper than 45 degrees down). Ported from SquidBots (Zyth45/mod-playerbots 7dca24ca), idea by Prowlin
+    // (mod-playerbots/mod-playerbots #3155).
+    bool const grounded = keepLevel && bot->GetMap()->IsDungeon() && !bot->GetVehicle() && !bot->GetTransport() &&
+                          !bot->IsFlying() && !bot->isSwimming() && !bot->IsFalling() &&
+                          !(bot->GetLiquidData().Status & MAP_LIQUID_STATUS_IN_CONTACT);
+    auto const leavesFloor = [this, grounded](float x, float y, float z, bool exact)
+    {
+        return grounded && (!exact || bot->GetPositionZ() - z > bot->GetExactDist2d(x, y));
+    };
 
     EmitDebugMove("MoveAway", "mmap", target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
     float init_angle = target->GetAngle(bot);
@@ -1549,7 +1560,8 @@ bool MovementAction::MoveAway(Unit* target, float distance, bool backwards)
             if (!backwards)
                 SnapFleeSpotToNavMesh(bot, target, dx, dy, dz);
         }
-        if (MoveTo(target->GetMapId(), dx, dy, dz, false, false, true, exact, MovementPriority::MOVEMENT_COMBAT, false,
+        if (!leavesFloor(dx, dy, dz, exact) &&
+            MoveTo(target->GetMapId(), dx, dy, dz, false, false, true, exact, MovementPriority::MOVEMENT_COMBAT, false,
                    backwards))
         {
             return true;
@@ -1573,7 +1585,8 @@ bool MovementAction::MoveAway(Unit* target, float distance, bool backwards)
             if (!backwards)
                 SnapFleeSpotToNavMesh(bot, target, dx, dy, dz);
         }
-        if (MoveTo(target->GetMapId(), dx, dy, dz, false, false, true, exact, MovementPriority::MOVEMENT_COMBAT, false,
+        if (!leavesFloor(dx, dy, dz, exact) &&
+            MoveTo(target->GetMapId(), dx, dy, dz, false, false, true, exact, MovementPriority::MOVEMENT_COMBAT, false,
                    backwards))
         {
             return true;
@@ -1816,7 +1829,7 @@ void MovementAction::DoMovePoint(Unit* unit, float x, float y, float z, bool gen
 
 bool FleeAction::Execute(Event /*event*/)
 {
-    return MoveAway(AI_VALUE(Unit*, "current target"), sPlayerbotAIConfig.FleeDistance, true);
+    return MoveAway(AI_VALUE(Unit*, "current target"), sPlayerbotAIConfig.FleeDistance, true, true);
 }
 
 bool FleeAction::isUseful()
