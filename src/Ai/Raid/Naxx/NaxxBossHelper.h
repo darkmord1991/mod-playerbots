@@ -601,6 +601,19 @@ public:
 
         return unit;
     }
+    // Both have to fall within five seconds, or the first one stands up again with full health. True when `pet` is so
+    // far ahead that its group has to wait for the other one.
+    bool IsPetAhead(Unit* pet)
+    {
+        constexpr float WAIT_BELOW_PCT = 40.0f;
+        constexpr float WAIT_LEAD_PCT = 3.0f;
+
+        if (!IsPetActive(pet) || pet->GetHealthPct() > WAIT_BELOW_PCT)
+            return false;
+
+        Unit* other = pet == feugen ? stalagg : feugen;
+        return IsPetActive(other) && other->GetHealthPct() >= pet->GetHealthPct() + WAIT_LEAD_PCT;
+    }
     std::pair<float, float> PetPhaseGetPosForTank()
     {
         if (GetNearestPet() == feugen)

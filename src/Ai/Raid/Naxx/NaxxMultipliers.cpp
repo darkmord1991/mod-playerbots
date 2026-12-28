@@ -148,12 +148,19 @@ float ThaddiusGenericMultiplier::GetValue(Action* action)
     Unit* target = AI_VALUE(Unit*, "current target");
     Unit* feugen = AI_VALUE2(Unit*, "find target", "feugen");
     Unit* stalagg = AI_VALUE2(Unit*, "find target", "stalagg");
-    if (helper.IsPhasePet() && target && feugen && stalagg && target->GetHealthPct() <= 40 &&
-        (feugen->GetHealthPct() >= target->GetHealthPct() + 3 || stalagg->GetHealthPct() >= target->GetHealthPct() + 3))
+    if (target && (target == feugen || target == stalagg) && helper.IsPetAhead(target))
     {
-        if (dynamic_cast<CastSpellAction*>(action) && !dynamic_cast<CastHealingSpellAction*>(action))
+        if ((dynamic_cast<CastSpellAction*>(action) && !dynamic_cast<CastHealingSpellAction*>(action)) ||
+            dynamic_cast<MeleeAction*>(action) || dynamic_cast<PetAttackAction*>(action))
             return 0.0f;
     }
+    // Magnetic Pull: both helpers stand stunned for three seconds while the tanks fly over to the other platform. A
+    // tank that walks or taunts now breaks off its flight and calls the old helper back.
+    auto const isPulling = [](Unit* pet)
+    { return ThaddiusBossHelper::IsPetActive(pet) && pet->HasUnitState(UNIT_STATE_STUNNED); };
+    if (PlayerbotAI::IsTank(bot) && (isPulling(feugen) || isPulling(stalagg)))
+        return 0.0f;
+
     // magnetic pull
     // uint32 curr_timer = eventMap->GetTimer();
     // // if (curr_phase == 2 && bot->GetPositionZ() > 312.5f && dynamic_cast<MovementAction*>(action))

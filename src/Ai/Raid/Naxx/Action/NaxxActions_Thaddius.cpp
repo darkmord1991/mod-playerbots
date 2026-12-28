@@ -9,6 +9,21 @@
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
 
+namespace
+{
+    // From the foot of the stairs a helper is 65 yd away, the two helpers stand 81 yd apart.
+    constexpr float PET_RANGE = 75.0f;
+
+    // A bot this close to its post has arrived. The posts lie 0.6 yd above the floor, so a move to one never comes to
+    // an end by itself: tanks, healers and casters only walked and did nothing else (bot raid of 2026-12-27).
+    constexpr float POST_RANGE = 1.5f;
+
+    bool IsAtPost(Player* bot, std::pair<float, float> const& post)
+    {
+        return bot->GetExactDist2d(post.first, post.second) < POST_RANGE;
+    }
+}
+
 bool ThaddiusAttackNearestPetAction::isUseful()
 {
     if (!helper.UpdateBossAI())
@@ -18,7 +33,7 @@ bool ThaddiusAttackNearestPetAction::isUseful()
         return false;
 
     Unit* target = helper.GetNearestPet();
-    if (!target || !bot->IsWithinDistInMap(target, 50.0f))
+    if (!target || !bot->IsWithinDistInMap(target, PET_RANGE))
         return false;
 
     return true;
@@ -27,21 +42,50 @@ bool ThaddiusAttackNearestPetAction::isUseful()
 bool ThaddiusAttackNearestPetAction::Execute(Event /*event*/)
 {
     Unit* target = helper.GetNearestPet();
-    if (!target || !bot->IsWithinLOSInMap(target))
-        return MoveTo(target, 0, MovementPriority::MOVEMENT_COMBAT);
+    if (!target)
+        return false;
+
+    // Up the stairs to the platform. A straight step towards the helper leads under it: two healers of each raid stood
+    // there, 20 yd below their tank (bot raids of 2026-12-27 and 2026-12-28).
+    if (!bot->IsWithinLOSInMap(target))
+    {
+        std::pair<float, float> const post = helper.PetPhaseGetPosForRanged();
+        return MoveTo(bot->GetMapId(), post.first, post.second, helper.tankPosZ, false, false, false, false,
+                      MovementPriority::MOVEMENT_COMBAT);
+    }
 
     if (AI_VALUE(Unit*, "current target") != target)
         return Attack(target);
 
+    // The tank goes on, it has to keep the helper at its place.
+    if (!PlayerbotAI::IsTank(bot))
+    {
+        if (helper.IsPetAhead(target))
+        {
+            bot->AttackStop();
+            bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
+            if (Guardian* pet = bot->GetGuardianPet())
+                pet->AttackStop();
+        }
+        else if (!bot->GetVictim() && PlayerbotAI::IsMelee(bot))
+            return Attack(target);
+    }
+
     if (PlayerbotAI::IsTank(bot) && AI_VALUE2(bool, "has aggro", "current target"))
     {
         std::pair<float, float> posForTank = helper.PetPhaseGetPosForTank();
+        if (IsAtPost(bot, posForTank))
+            return false;
+
         return MoveTo(bot->GetMapId(), posForTank.first, posForTank.second, helper.tankPosZ, false, false, false, false,
                       MovementPriority::MOVEMENT_COMBAT);
     }
     if (PlayerbotAI::IsRanged(bot))
     {
         std::pair<float, float> posForRanged = helper.PetPhaseGetPosForRanged();
+        if (IsAtPost(bot, posForRanged))
+            return false;
+
         return MoveTo(bot->GetMapId(), posForRanged.first, posForRanged.second, helper.tankPosZ, false, false, false,
                       false, MovementPriority::MOVEMENT_COMBAT);
     }
@@ -69,31 +113,24 @@ bool ThaddiusMoveToPlatformAction::Execute(Event /*event*/)
                    bot->GetDistance2d(position[1].first, position[1].second);
     if (bot->GetPositionZ() >= (high_z - 3.0f))
     {
-        if (is_left)
-        {
-            if (!MoveTo(bot->GetMapId(), position[0].first, position[0].second, high_z, false, false, false, false, MovementPriority::MOVEMENT_COMBAT))
-            {
-                float distance = bot->GetExactDist2d(position[0].first, position[0].second);
-                if (distance < sPlayerbotAIConfig.ContactDistance)
-                    JumpTo(bot->GetMapId(), position[2].first, position[2].second, low_z, MovementPriority::MOVEMENT_COMBAT);
-                    // bot->TeleportTo(bot->GetMapId(), position[2].first, position[2].second, low_z, bot->GetOrientation());
-            }
-        }
+        // The edge does not lie on the floor either, so the distance decides, not the end of the walk.
+        std::pair<float, float> const& edge = position[is_left ? 0 : 1];
+        std::pair<float, float> const& landing = position[is_left ? 2 : 3];
+        if (IsAtPost(bot, edge))
+            JumpTo(bot->GetMapId(), landing.first, landing.second, low_z, MovementPriority::MOVEMENT_COMBAT);
         else
-        {
-            if (!MoveTo(bot->GetMapId(), position[1].first, position[1].second, high_z, false, false, false, false, MovementPriority::MOVEMENT_COMBAT))
-            {
-                float distance = bot->GetExactDist2d(position[1].first, position[1].second);
-                if (distance < sPlayerbotAIConfig.ContactDistance)
-                    JumpTo(bot->GetMapId(), position[3].first, position[3].second, low_z, MovementPriority::MOVEMENT_COMBAT);
-                    // bot->TeleportTo(bot->GetMapId(), position[3].first, position[3].second, low_z, bot->GetOrientation());
-            }
-        }
-    }
-    else
-        return MoveTo(bot->GetMapId(), position[4].first, position[4].second, low_z, false, false, false, false, MovementPriority::MOVEMENT_COMBAT);
+            MoveTo(bot->GetMapId(), edge.first, edge.second, high_z, false, false, false, false,
+                   MovementPriority::MOVEMENT_COMBAT);
 
-    return true;
+        return true;
+    }
+
+    // Healers and buffs have their turn while the raid waits for him.
+    if (IsAtPost(bot, position[4]))
+        return false;
+
+    return MoveTo(bot->GetMapId(), position[4].first, position[4].second, low_z, false, false, false, false,
+                  MovementPriority::MOVEMENT_COMBAT);
 }
 
 bool ThaddiusMovePolarityAction::isUseful()
