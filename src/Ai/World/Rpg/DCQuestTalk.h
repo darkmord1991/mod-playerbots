@@ -99,6 +99,10 @@ float GetWalkUpReach(uint32 credit);
 // up to them, for a bot with this phase mask.
 std::vector<WorldPosition> GetQuestTalkPositions(uint32 questId, uint32 mapId, uint32 phaseMask);
 
+// True for a creature whose script never lets its health fall below a floor and ends no fight by itself: nobody wins
+// against it by fighting alone (the bound servants in the Blasted Lands).
+bool CannotBeBeaten(uint32 creature);
+
 // (credit, creature) of every talk whose creature is not the credit itself, for the spawn index.
 std::vector<std::pair<uint32, uint32>> GetOtherTalkers();
 }  // namespace DCQuestTalk

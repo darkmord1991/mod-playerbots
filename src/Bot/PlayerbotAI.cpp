@@ -31,6 +31,7 @@
 #include "ExternalEventHelper.h"
 #include "GameObjectData.h"
 #include "GameTime.h"
+#include "GrindTargetValue.h"
 #include "GuildMgr.h"
 #include "LFGMgr.h"
 #include "LastMovementValue.h"
@@ -2109,6 +2110,8 @@ std::atomic<uint32> strandedLeftGroup{0};
 std::atomic<uint32> strandedNextGoal{0};
 std::atomic<uint32> strandedFromTrip{0};
 std::atomic<uint32> idleCombatEnded{0};
+std::atomic<uint32> endlessCombatEnded{0};
+std::atomic<uint32> endlessCombatMoved{0};
 std::atomic<int64> strandedLogAt{0};
 
 // The kinds of stale moving flags in the hourly line, and the bots cleared since the last line.
@@ -2308,6 +2311,12 @@ void StrandedHourlyLine()
 
     if (uint32 const idle = idleCombatEnded.exchange(0))
         LOG_INFO("playerbots", "Combats without an enemy to attack ended in the last hour: {}", idle);
+
+    uint32 const endless = endlessCombatEnded.exchange(0);
+    uint32 const moved = endlessCombatMoved.exchange(0);
+    if (endless)
+        LOG_INFO("playerbots", "Fights nobody could win ended in the last hour: {} ({} of the bots moved to another "
+                 "place)", endless, moved);
 }
 
 // No other system decides for this bot: a random bot, alive, not in a battleground, an arena, a flight, a teleport, a
@@ -2419,6 +2428,130 @@ void CheckIdleCombat(PlayerbotAI* botAI, Player* bot, uint32 now)
     bot->CombatStopWithPets();
     ++idleCombatEnded;
 }
+
+// CheckEndlessCombat: the enemies of the bot with the least health each of them had, and when one of them last lost
+// health. The bot's CustomData holds it. Only the map thread of the bot uses it.
+struct EndlessCombatTrace : public DataMap::Base
+{
+    std::vector<std::pair<ObjectGuid, uint32>> enemies;
+    uint32 progressMs = 0;
+    uint32 checkMs = 0;
+    uint32 endedMs = 0;  // when the last such fight was ended (0: none yet)
+};
+constexpr char const* ENDLESS_COMBAT_KEY = "endless combat";
+
+// The next place of a bot whose enemy waits next to it, as RandomPlayerbotMgr picks one, on the world thread.
+class LeaveEndlessFightOperation : public PlayerbotOperation
+{
+public:
+    explicit LeaveEndlessFightOperation(ObjectGuid botGuid) : _botGuid(botGuid) {}
+
+    bool Execute() override
+    {
+        // A player may have invited the bot since its own check, or the bot may stand in the next fight
+        Player* bot = ObjectAccessor::FindPlayer(_botGuid);
+        if (!bot || !bot->IsInWorld() || !IsLeftToItself(bot) || bot->IsInCombat() || bot->GetGroup())
+            return false;
+
+        sRandomPlayerbotMgr.RandomTeleportForLevel(bot);
+        ++endlessCombatMoved;
+        return true;
+    }
+
+    ObjectGuid GetBotGuid() const override { return _botGuid; }
+    uint32 GetPriority() const override { return 20; }
+    std::string GetName() const override { return "LeaveEndlessFight"; }
+
+private:
+    ObjectGuid _botGuid;
+};
+
+// Whether an enemy of the bot is gone or has less health than ever before in this fight. Notes the new values.
+bool HasFightProgress(EndlessCombatTrace* trace, Player* bot)
+{
+    auto const& refs = bot->GetCombatManager().GetPvECombatRefs();
+    bool progress =
+        std::erase_if(trace->enemies, [&refs](auto const& enemy) { return !refs.contains(enemy.first); }) > 0;
+    for (auto const& [guid, ref] : refs)
+    {
+        uint32 const health = ref->GetOther(bot)->GetHealth();
+        auto const known = std::find_if(trace->enemies.begin(), trace->enemies.end(),
+                                        [&guid](auto const& enemy) { return enemy.first == guid; });
+        if (known == trace->enemies.end())
+            trace->enemies.emplace_back(guid, health);
+        else if (health < known->second)
+        {
+            known->second = health;
+            progress = true;
+        }
+    }
+    return progress;
+}
+
+// CheckIdleCombat ends a combat without an enemy. A fight that neither side can win has no end either: the enemy flies
+// or stands on a ledge, or it cannot die. Bots stood in one for up to nine hours (2026-12-27). A random bot alone whose
+// enemies lose no health for three minutes leaves the fight and does not begin it again for a while. When that happens
+// to it twice within a quarter of an hour, its enemy waits next to it: it gets another place.
+void CheckEndlessCombat(PlayerbotAI* botAI, Player* bot, uint32 now)
+{
+    constexpr uint32 CHECK_MS = 5 * IN_MILLISECONDS;
+    constexpr uint32 BREAK_MS = 15 * IN_MILLISECONDS;  // a longer time between two checks starts a new count
+    constexpr uint32 LIMIT_MS = 3 * MINUTE * IN_MILLISECONDS;
+    constexpr uint32 AGAIN_MS = 15 * MINUTE * IN_MILLISECONDS;
+    if (!bot->IsInCombat() || bot->GetGroup())
+        return;
+
+    EndlessCombatTrace* trace = bot->CustomData.GetDefault<EndlessCombatTrace>(ENDLESS_COMBAT_KEY);
+    uint32 const sinceCheckMs = getMSTimeDiff(trace->checkMs, now);
+    if (trace->checkMs && sinceCheckMs < CHECK_MS)
+        return;
+
+    bool const newCount = !trace->checkMs || sinceCheckMs >= BREAK_MS;
+    trace->checkMs = now;
+    if (newCount)
+        trace->enemies.clear();
+
+    if (HasFightProgress(trace, bot) || newCount || trace->enemies.empty() ||
+        bot->GetCombatManager().HasPvPCombat() || bot->GetVehicle() || bot->IsCharmed() || !IsLeftToItself(bot))
+    {
+        trace->progressMs = now;
+        return;
+    }
+
+    if (getMSTimeDiff(trace->progressMs, now) < LIMIT_MS)
+        return;
+
+    bool const again = trace->endedMs && getMSTimeDiff(trace->endedMs, now) < AGAIN_MS;
+    LOG_DEBUG("playerbots",
+              "[EndlessCombat] {} did no harm for {} s at map {} zone {} ({:.0f},{:.0f},{:.0f}), {} with {}: {}",
+              bot->GetName(), getMSTimeDiff(trace->progressMs, now) / IN_MILLISECONDS, bot->GetMapId(),
+              bot->GetZoneId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+              again ? "leaves the fight again" : "leaves the fight", trace->enemies.size(),
+              DescribeCombatHolders(bot));
+
+    bot->CombatStopWithPets();
+    AiObjectContext* context = botAI->GetAiObjectContext();
+    if (auto* grindTarget = dynamic_cast<GrindTargetValue*>(context->GetValue<Unit*>("grind target")))
+        for (auto const& [guid, health] : trace->enemies)
+            grindTarget->Refuse(guid);
+
+    // As DropTargetAction: without this the combat engine attacks the same enemy again
+    context->GetValue<Unit*>("current target")->Set(nullptr);
+    bot->SetTarget(ObjectGuid::Empty);
+    bot->SetSelection(ObjectGuid::Empty);
+    botAI->ChangeEngine(BOT_STATE_NON_COMBAT);
+
+    trace->enemies.clear();
+    trace->progressMs = now;
+    trace->endedMs = again ? 0 : now;
+    ++endlessCombatEnded;
+    if (!again)
+        return;
+
+    botAI->rpgInfo.ChangeToIdle();
+    PlayerbotWorldThreadProcessor::instance().QueueOperation(
+        std::make_unique<LeaveEndlessFightOperation>(bot->GetGUID()));
+}
 }  // namespace
 
 // The last resort for a random bot left standing, whatever the cause (a player's report on the SquidBots server: a bot
@@ -2440,6 +2573,7 @@ void PlayerbotAI::CheckStranded()
         stranded.pausedMs += getMSTimeDiff(stranded.seenMs, now);
     stranded.seenMs = now;
     CheckIdleCombat(this, bot, now);
+    CheckEndlessCombat(this, bot, now);
 
     if (stranded.checkMs && getMSTimeDiff(stranded.checkMs, now) < CHECK_MS)
         return;

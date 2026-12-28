@@ -49,6 +49,7 @@ std::unordered_map<uint32, std::vector<uint32>> CreditObjects;  // kill credit -
 std::unordered_set<uint32> CreditObjectEntries;                 // all of these objects
 std::unordered_map<uint32, std::vector<uint32>> ScriptedSources;  // kill credit -> creatures, see GetScriptedSources
 std::unordered_map<uint32, float> WalkUpReach;                    // those for walking up -> see GetWalkUpReach
+std::unordered_set<uint32> Unbeatable;                            // see CannotBeBeaten
 
 // A bot goes at least this close to a creature that gives a credit for walking up to it.
 constexpr float WALK_UP_MIN_REACH = 2.0f;
@@ -280,6 +281,50 @@ void InsertSpells(std::unordered_set<uint32>& to, std::unordered_map<uint32, uin
 {
     for (auto const& [spellId, itemId] : spells)
         to.insert(spellId);
+}
+
+// True when the script sets a floor for the creature's own health, never takes it away and has no end for the fight.
+bool KeepsItselfAlive(SmartAIEventList const& events)
+{
+    bool floor = false;
+    for (SmartScriptHolder const& e : events)
+    {
+        switch (e.GetActionType())
+        {
+            case SMART_ACTION_SET_INVINCIBILITY_HP_LEVEL:
+                if (!e.action.invincHP.minHP && !e.action.invincHP.percent)
+                    return false;
+                floor = floor || e.GetTargetType() == SMART_TARGET_SELF;
+                break;
+            case SMART_ACTION_SET_FACTION:
+            case SMART_ACTION_EVADE:
+            case SMART_ACTION_DIE:
+            case SMART_ACTION_FORCE_DESPAWN:
+            case SMART_ACTION_KILL_UNIT:
+                return false;
+            default:
+                break;
+        }
+    }
+
+    return floor;
+}
+
+void LoadUnbeatable()
+{
+    QueryResult result = WorldDatabase.Query("SELECT DISTINCT entryorguid FROM smart_scripts "
+                                             "WHERE source_type = 0 AND entryorguid > 0 AND action_type = 42");
+    if (!result)
+        return;
+
+    do
+    {
+        int32 const entry = (*result)[0].Get<int32>();
+        CreatureTemplate const* proto = sObjectMgr->GetCreatureTemplate(static_cast<uint32>(entry));
+        if (proto && proto->AIName == "SmartAI" &&
+            KeepsItselfAlive(sSmartScriptMgr->GetScript(entry, SMART_SCRIPT_TYPE_CREATURE)))
+            Unbeatable.insert(proto->Entry);
+    } while (result->NextRow());
 }
 
 // Fills ItemUses from the talks of every quest's objectives and event.
@@ -839,6 +884,7 @@ void DCQuestTalk::Init()
     LoadItemUses();
     LoadCreditObjects(wanted);
     LoadScriptedSources(wanted, eventQuests);
+    LoadUnbeatable();
 
     if (!Spawns.empty())
         for (auto const& [spawnId, data] : sObjectMgr->GetAllCreatureData())
@@ -861,6 +907,7 @@ void DCQuestTalk::Init()
              "Quest scripts: {} kill credits come from a creature's script, {} of them from walking up to it, {} quest "
              "events from walking up to a creature, and {} credits and events from the spell of a click",
              ScriptedSources.size(), WalkUpReach.size(), QuestWalkUps.size(), clicked);
+    LOG_INFO("playerbots", "Bots leave {} creatures alone that their script keeps alive", Unbeatable.size());
 }
 
 std::vector<DCQuestTalk::ItemUse> const& DCQuestTalk::GetItemUses(uint32 creature)
@@ -869,6 +916,8 @@ std::vector<DCQuestTalk::ItemUse> const& DCQuestTalk::GetItemUses(uint32 creatur
     auto const uses = ItemUses.find(creature);
     return uses != ItemUses.end() ? uses->second : none;
 }
+
+bool DCQuestTalk::CannotBeBeaten(uint32 creature) { return Unbeatable.count(creature) != 0; }
 
 bool DCQuestTalk::WaitsForItems(Player const* player, uint32 credit)
 {

@@ -11,6 +11,8 @@
 #include "TargetValue.h"
 
 #include <algorithm>
+#include <utility>
+#include <vector>
 
 class Creature;
 class PlayerbotAI;
@@ -29,10 +31,22 @@ public:
     Unit* Get() override;
     Unit* Calculate() override;
 
+    // DarkChaos: a creature the bot could not get to (InvalidTargetValue) is no grind target for a while.
+    void Refuse(ObjectGuid guid);
+
 private:
+    bool IsRefused(ObjectGuid guid) const;
+
+    // DarkChaos: the bot is on its way to a quest, a camp, a grinding spot or a flight master.
+    bool IsOnTheRoad() const;
+
     uint32 GetTargetingPlayerCount(Unit* unit);
     Unit* FindTargetForGrinding(uint32 assistCount);
     bool needForQuest(Unit* target);
+
+    // DarkChaos: a neutral creature without loot that the quest the bot is out for wants destroyed: an egg, a crate, a
+    // mushroom. Such a creature is no grind target otherwise.
+    bool IsThingToDestroy(Creature* creature);
 
     // DarkChaos: what the items of the bot's open quests are used on (DCQuestTalk).
     enum class ItemTarget
@@ -42,6 +56,8 @@ private:
         Dead    // its body is needed
     };
     ItemTarget GetItemTarget(Creature* creature);
+
+    std::vector<std::pair<ObjectGuid, uint32>> refused;  // the creature and when it was refused
 };
 
 #endif

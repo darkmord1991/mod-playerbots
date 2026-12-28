@@ -13,6 +13,26 @@
 #include "ServerFacade.h"
 #include "SharedDefines.h"
 
+namespace
+{
+// Health times damage, in parts of a common creature of its level. Common creatures of levels 80-120 have 4.
+constexpr float MAX_ELITE_STRENGTH_ALONE = 5.0f;
+
+// How long a creature the bot could not get to is no grind target.
+constexpr uint32 REFUSED_MS = 10 * MINUTE * IN_MILLISECONDS;
+
+// DarkChaos: True when one bot can win against the creature. A rare is no elite (Creature::isElite).
+bool IsBeatableAlone(Player* bot, Creature* creature)
+{
+    if (!creature->isElite())
+        return true;
+
+    CreatureTemplate const* proto = creature->GetCreatureTemplate();
+    return proto->rank != CREATURE_ELITE_WORLDBOSS && creature->GetLevel() <= bot->GetLevel() + 1 &&
+           proto->ModHealth * proto->DamageModifier <= MAX_ELITE_STRENGTH_ALONE;
+}
+}
+
 Unit* GrindTargetValue::Get()
 {
     Unit* target = TargetValue::Get();
@@ -23,6 +43,38 @@ Unit* GrindTargetValue::Get()
     }
 
     return target;
+}
+
+void GrindTargetValue::Refuse(ObjectGuid guid)
+{
+    std::erase_if(refused, [guid](auto const& entry)
+                  { return entry.first == guid || GetMSTimeDiffToNow(entry.second) >= REFUSED_MS; });
+    refused.emplace_back(guid, getMSTime());
+    Reset();
+}
+
+bool GrindTargetValue::IsRefused(ObjectGuid guid) const
+{
+    return std::any_of(refused.begin(), refused.end(), [guid](auto const& entry)
+                       { return entry.first == guid && GetMSTimeDiffToNow(entry.second) < REFUSED_MS; });
+}
+
+bool GrindTargetValue::IsOnTheRoad() const
+{
+    switch (botAI->rpgInfo.GetStatus())
+    {
+        case RPG_GO_GRIND:
+        case RPG_GO_CAMP:
+        case RPG_TRAVEL_FLIGHT:
+            return true;
+        case RPG_DO_QUEST:
+        {
+            auto const* quest = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data);
+            return quest && !quest->lastReachPOI;
+        }
+        default:
+            return false;
+    }
 }
 
 Unit* GrindTargetValue::Calculate()
@@ -67,6 +119,9 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
 
     float distance = 0;
     Unit* result = nullptr;
+    bool const onTheRoad = IsOnTheRoad();
+    // Casters keep the 10 yd on the road too: without them the creature is there before the first cast is out.
+    float const headStart = !onTheRoad || PlayerbotAI::IsCaster(bot, true) ? 10.0f : 0.0f;
     std::unordered_map<uint32, bool> needForQuestMap;
     auto const isNeededForQuest = [&](Unit* unit)
     {
@@ -83,11 +138,12 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
         if (!unit)
             continue;
 
-        if (!unit->IsInWorld() || unit->IsDuringRemoveFromWorld())
+        if (!unit->IsInWorld() || unit->IsDuringRemoveFromWorld() || IsRefused(guid))
             continue;
 
+        // DarkChaos: unless the quest the bot is out for wants it destroyed.
         if (unit->ToCreature() && !unit->ToCreature()->GetCreatureTemplate()->lootid &&
-            bot->GetReactionTo(unit) >= REP_NEUTRAL)
+            bot->GetReactionTo(unit) >= REP_NEUTRAL && !IsThingToDestroy(unit->ToCreature()))
             continue;
 
         if (!bot->IsHostileTo(unit) && unit->GetNpcFlags() != UNIT_NPC_FLAG_NONE)
@@ -119,13 +175,25 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
         if (!bot->InBattleground() && (int)unit->GetLevel() - (int)bot->GetLevel() > 4 && !unit->GetGUID().IsPlayer())
             continue;
 
+        // DarkChaos: "can fight elite" is true in a group only. A bot alone leaves rares and elites in peace, unless it
+        // is out for a quest, one of its quests wants the creature dead and it can win.
         if (Creature* creature = unit->ToCreature())
-            if (CreatureTemplate const* CreatureTemplate = creature->GetCreatureTemplate())
-                if (CreatureTemplate->rank > CREATURE_ELITE_NORMAL && !AI_VALUE(bool, "can fight elite"))
-                    continue;
+            if (creature->GetCreatureTemplate()->rank > CREATURE_ELITE_NORMAL && !AI_VALUE(bool, "can fight elite") &&
+                (botAI->rpgInfo.GetStatus() != RPG_DO_QUEST || !IsBeatableAlone(bot, creature) ||
+                 !isNeededForQuest(unit)))
+                continue;
 
         // DarkChaos: the item of an open quest is to be used on it while it lives, and no other quest wants it dead.
         if (unit->IsCreature() && GetItemTarget(unit->ToCreature()) == ItemTarget::Alive && !isNeededForQuest(unit))
+            continue;
+
+        // DarkChaos: a creature its script keeps alive, unless a quest wants it. Such a fight has no end.
+        if (unit->IsCreature() && DCQuestTalk::CannotBeBeaten(unit->GetEntry()) && !isNeededForQuest(unit))
+            continue;
+
+        // DarkChaos: a bot on the road leaves creatures in peace that do not attack by themselves, unless a quest wants
+        // them. It went from one to the next, often away from its goal, and in a dense zone never arrived.
+        if (onTheRoad && unit->IsCreature() && unit->GetReactionTo(bot) > REP_HOSTILE && !isNeededForQuest(unit))
             continue;
 
         if (!bot->IsWithinLOSInMap(unit))
@@ -135,9 +203,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
 
         bool inactiveGrindStatus = botAI->rpgInfo.GetStatus() != RPG_WANDER_RANDOM && botAI->rpgInfo.GetStatus() != RPG_IDLE;
 
+        // DarkChaos: on the road only what is about to attack the bot, without the 10 yd on top (casters keep them).
         float aggroRange = 30.0f;
         if (unit->ToCreature())
-            aggroRange = std::min(30.0f, unit->ToCreature()->GetAggroRange(bot) + 10.0f);
+            aggroRange = std::min(30.0f, unit->ToCreature()->GetAggroRange(bot) + headStart);
         bool outOfAggro = unit->ToCreature() && bot->GetDistance(unit) > aggroRange;
         if (inactiveGrindStatus && outOfAggro)
         {
@@ -217,6 +286,42 @@ GrindTargetValue::ItemTarget GrindTargetValue::GetItemTarget(Creature* creature)
     }
 
     return target;
+}
+
+bool GrindTargetValue::IsThingToDestroy(Creature* creature)
+{
+    auto const* task = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data);
+    if (!task || task->pickUp)
+        return false;
+
+    // People and dragons a quest names are to be spoken to, led or freed.
+    CreatureTemplate const* proto = creature->GetCreatureTemplate();
+    if ((proto->type != CREATURE_TYPE_NOT_SPECIFIED && proto->type != CREATURE_TYPE_MECHANICAL &&
+         proto->type != CREATURE_TYPE_BEAST) ||
+        creature->IsTrigger() || bot->GetReactionTo(creature) != REP_NEUTRAL)
+        return false;
+
+    QuestStatusMap const& questMap = bot->getQuestStatusMap();
+    auto const status = questMap.find(task->questId);
+    Quest const* quest = sObjectMgr->GetQuestTemplate(task->questId);
+    if (!quest || status == questMap.end() || status->second.Status != QUEST_STATUS_INCOMPLETE)
+        return false;
+
+    uint32 const entry = creature->GetEntry();
+    for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+    {
+        if (quest->RequiredNpcOrGo[i] != static_cast<int32>(entry) ||
+            status->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i])
+            continue;
+
+        // Where a talk, an object, an item, another creature or the map point gives the credit, it is no thing to kill.
+        return DCQuestTalk::GetTalks(entry).empty() && DCQuestTalk::GetCreditObjects(entry).empty() &&
+               DCQuestTalk::GetItemUses(entry).empty() && DCQuestTalk::GetScriptedSources(entry).empty() &&
+               DCQuestTalk::GetWalkUpReach(entry) == 0.0f &&
+               !DCQuestSpawnIndex::IsPointGoal(task->questId, bot->GetMapId(), i);
+    }
+
+    return false;
 }
 
 bool GrindTargetValue::needForQuest(Unit* target)
