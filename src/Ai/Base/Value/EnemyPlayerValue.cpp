@@ -6,12 +6,66 @@
 
 #include "EnemyPlayerValue.h"
 #include "AttackersValue.h"
+#include "CellImpl.h"
 #include "CombatManager.h"
 #include "DCHinterlandTactics.h"  // DarkChaos
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Playerbots.h"
 #include "PvpValues.h"
 #include "ServerFacade.h"
 #include "Vehicle.h"
+
+// AcceptUnit keeps players only, but the search took the creatures too. Ported from SquidBots (Zyth45/mod-playerbots
+// 5335e583).
+namespace
+{
+    // The cheap conditions of AcceptUnit, asked before the reaction and visibility ones.
+    class EnemyPlayerInRangeCheck
+    {
+    public:
+        EnemyPlayerInRangeCheck(Player* bot, PlayerbotAI* botAI, float range)
+            : botAI(botAI), unfriendly(bot, bot, range)
+        {
+        }
+
+        bool operator()(Player* player)
+        {
+            return botAI->IsOpposing(player) && player->IsPvP() && unfriendly(player);
+        }
+
+    private:
+        PlayerbotAI* botAI;
+        Acore::AnyUnfriendlyUnitInObjectRangeCheck unfriendly;
+    };
+
+    bool HasPetOnPlayerOrPet(Player* bot)
+    {
+        for (Unit* controlled : bot->m_Controlled)
+        {
+            Unit* victim = controlled ? controlled->GetVictim() : nullptr;
+            if (victim && (victim->IsPlayer() || victim->GetGUID().IsPet()))
+                return true;
+        }
+
+        return false;
+    }
+}
+
+void NearestEnemyPlayersValue::FindUnits(std::list<Unit*>& targets)
+{
+    // AttackersValue::IsPossibleTarget calls the pets of the bot off a player or a pet where PvP is prohibited, so
+    // it must see every unit then.
+    if (HasPetOnPlayerOrPet(bot))
+    {
+        PossibleTargetsValue::FindUnits(targets);
+        return;
+    }
+
+    EnemyPlayerInRangeCheck check(bot, botAI, range);
+    Acore::PlayerListSearcher<EnemyPlayerInRangeCheck> searcher(bot, targets, check);
+    Cell::VisitObjects(bot, searcher, range);
+}
 
 bool NearestEnemyPlayersValue::AcceptUnit(Unit* unit)
 {
