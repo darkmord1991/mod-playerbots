@@ -110,7 +110,10 @@ bool TellReputationAction::Execute(Event event)
     if (!unit)
         return false;
 
+    // DarkChaos: null for a faction that the DBC lacks.
     FactionTemplateEntry const* factionTemplate = unit->GetFactionTemplateEntry();
+    if (!factionTemplate)
+        return false;
 
     FactionEntry const* entry = sFactionStore.LookupEntry(factionTemplate->faction);
     if (!entry)

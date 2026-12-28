@@ -1143,10 +1143,12 @@ void RandomPlayerbotMgr::LoadBattleMastersCache()
         if (!bmaster)
             continue;
 
+        // A faction that the DBC lacks counts as neutral. Ported from SquidBots (Zyth45/mod-playerbots c390ba5f), idea
+        // by yuanf225.
         FactionTemplateEntry const* bmFaction = sFactionTemplateStore.LookupEntry(bmaster->faction);
-        uint32 bmFactionId = bmFaction->faction;
+        uint32 bmFactionId = bmFaction ? bmFaction->faction : 0;
         FactionEntry const* bmParentFaction = sFactionStore.LookupEntry(bmFactionId);
-        uint32 bmParentTeam = bmParentFaction->team;
+        uint32 bmParentTeam = bmParentFaction ? bmParentFaction->team : 0;
         TeamId bmTeam = TEAM_NEUTRAL;
         if (bmParentTeam == 891)
             bmTeam = TEAM_ALLIANCE;

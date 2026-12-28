@@ -1463,7 +1463,11 @@ bool RpgTravelDestination::isActive(Player* bot)
 
     }
 
+    // A faction that the DBC lacks. Ported from SquidBots (Zyth45/mod-playerbots c390ba5f), idea by yuanf225.
     FactionTemplateEntry const* factionEntry = sFactionTemplateStore.LookupEntry(cInfo->faction);
+    if (!factionEntry)
+        return false;
+
     ReputationRank reaction = bot->GetReputationRank(factionEntry->faction);
 
     return reaction > REP_NEUTRAL;
@@ -1538,7 +1542,11 @@ bool GrindTravelDestination::isActive(Player* bot)
     if (cInfo->rank > CREATURE_ELITE_NORMAL && !AI_VALUE(bool, "can fight elite"))
         return false;
 
+    // A faction that the DBC lacks. Ported from SquidBots (Zyth45/mod-playerbots c390ba5f), idea by yuanf225.
     FactionTemplateEntry const* factionEntry = sFactionTemplateStore.LookupEntry(cInfo->faction);
+    if (!factionEntry)
+        return false;
+
     ReputationRank reaction = bot->GetReputationRank(factionEntry->faction);
 
     return reaction < REP_NEUTRAL;
