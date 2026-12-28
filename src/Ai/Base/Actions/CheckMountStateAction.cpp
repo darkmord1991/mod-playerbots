@@ -100,9 +100,10 @@ bool CheckMountStateAction::IsLootTargetInRange()
     return AI_VALUE(bool, "can loot");
 }
 
-// The spell that opens a quest object is cast on foot (NewRpgDoQuestAction::UseQuestObject), and so is a quest's item
-// used on a creature (TalkForQuest). The dismount sends the speed change that runs this action again: the bot mounted
-// at once, got off again, and never came to the use (33 bots at Chief Telemancer Oculeth, for hours).
+// The spell that opens a quest object is cast on foot (NewRpgDoQuestAction::UseQuestObject), and so are a quest's item
+// used on a creature and the click on one (TalkForQuest). The dismount sends the speed change that runs this action
+// again: the bot mounted at once, got off again, and never came to the use (33 bots at Chief Telemancer Oculeth, for
+// hours). So a bot stays on foot beside every creature its quest is about, a talk included.
 bool CheckMountStateAction::IsAtQuestObject() const
 {
     auto const* quest = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data);
@@ -113,17 +114,14 @@ bool CheckMountStateAction::IsAtQuestObject() const
         GetMSTimeDiffToNow(quest->questObjectUsedAt) < quest->questObjectCastMs + QUEST_OBJECT_CREDIT_WAIT_MS)
         return true;
 
-    if (quest->questTalkTakesItem)
-    {
-        // questTalkedAt moves on while the item's spell is cast.
-        if (quest->questTalkedAt && GetMSTimeDiffToNow(quest->questTalkedAt) < QUEST_OBJECT_CREDIT_WAIT_MS)
-            return true;
+    // questTalkedAt moves on while the spell of the item or the click is cast.
+    if (quest->questTalkedAt && GetMSTimeDiffToNow(quest->questTalkedAt) < QUEST_OBJECT_CREDIT_WAIT_MS)
+        return true;
 
-        Creature const* talker = quest->questTalker ? botAI->GetCreature(quest->questTalker) : nullptr;
-        float const onFoot = quest->questTalkerIsPrey ? QUEST_PREY_ON_FOOT_DISTANCE : QUEST_OBJECT_ON_FOOT_DISTANCE;
-        if (talker && bot->IsWithinDistInMap(talker, onFoot))
-            return true;
-    }
+    Creature const* talker = quest->questTalker ? botAI->GetCreature(quest->questTalker) : nullptr;
+    float const onFoot = quest->questTalkerIsPrey ? QUEST_PREY_ON_FOOT_DISTANCE : QUEST_OBJECT_ON_FOOT_DISTANCE;
+    if (talker && bot->IsWithinDistInMap(talker, onFoot))
+        return true;
 
     GameObject const* object = quest->questObject ? botAI->GetGameObject(quest->questObject) : nullptr;
     return object && bot->IsWithinDistInMap(object, QUEST_OBJECT_ON_FOOT_DISTANCE);

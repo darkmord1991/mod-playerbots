@@ -28,6 +28,7 @@
 #include <atomic>
 #include <mutex>
 #include <stack>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -687,7 +688,11 @@ public:
     // DarkChaos: once per bot, quest and reason; only while CollectDetailedQuestStats is on.
     void RecordQuestStuck(uint32 questId, QuestStuckReason reason);
     std::unordered_set<uint64> reportedQuestStuck;
-    std::unordered_set<uint32> lowPriorityQuest;
+    // DarkChaos: a quest the bot gave up, or dropped from a full log, is left alone for lowPriorityQuestTime and counts
+    // as new after that. Kept until the next restart, these quests ran up and bots found fewer to take every hour.
+    void SetLowPriorityQuest(uint32 questId);
+    bool IsLowPriorityQuest(uint32 questId) const;
+    std::unordered_map<uint32, uint32> lowPriorityQuests;  // quest id, getMSTime() when it was left
     time_t bgReleaseAttemptTime = 0;
     ForceRebuffState forceRebuff;
 

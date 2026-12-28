@@ -63,9 +63,11 @@ protected:
 protected:
     bool GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector<POIInfo>& poiInfo, bool toComplete = false);
     // Adds a point of the POI to poiInfo, or to otherZone when it lies in another zone.
-    bool AddQuestPoi(uint32 questId, QuestPOI const& poi, std::vector<POIInfo>& poiInfo, std::vector<POIInfo>& otherZone);
+    bool AddQuestPoi(uint32 questId, QuestPOI const& poi, std::vector<POIInfo>& poiInfo, std::vector<POIInfo>& otherZone,
+                     float range = questPoiRange);
     // Which quest a full log drops first (the highest): given up, no known point, points on other maps only, distance.
     float GetQuestPressureRank(Quest const* quest);
+    bool IsQuestGivenUp(uint32 questId);
     static WorldPosition SelectRandomGrindPos(Player* bot);
     static WorldPosition SelectRandomCampPos(Player* bot);
     bool SelectRandomFlightTaxiNode(uint32& flightMasterEntry, WorldPosition& flightMasterPos, std::vector<uint32>& path);
@@ -105,6 +107,18 @@ protected:
     WorldPosition availablePickUpPos;
     NewRpgInfo::SelectionFailure pickUpSelectionFailure;
 
+    // The open goals of a quest, one bit per objective index, at which the bot stood its time without progress, and the
+    // quest's progress then. See PutGoalOff.
+    uint32 goalsPutOffQuest{0};
+    uint32 goalsPutOff{0};
+    uint32 goalsPutOffProgress{0};
+    // Everything counted for the quest so far, over all goals.
+    static uint32 GetQuestProgress(QuestStatusData const& status);
+    // The goals put off for this quest; none once anything was counted for it since.
+    uint32 GetGoalsPutOff(uint32 questId, QuestStatusData const& status);
+    // Another open goal may have to come first: puts this one off. False when no other goal is left to try.
+    bool PutGoalOff(Quest const* quest, QuestStatusData const& status, int32 objectiveIdx);
+
     // The finished quest RandomChangeStatus chose last for being finished. It does not choose it twice in a row.
     uint32 lastTurnInQuest{0};
     // The quest SelectNearQuest chose last. It does not choose it twice in a row either, unless it drew no other.
@@ -128,6 +142,8 @@ protected:
     // has moved this far, changed map or zone, or levelled up.
     const uint32 selectionFailureRetryTime = 5 * MINUTE * IN_MILLISECONDS;
     const float selectionFailureRetryDistance = 100.0f;
+    // Quest points farther away (2D) count only when a quest has no other place on the map.
+    static constexpr float questPoiRange = 1500.0f;
     // Out of so many quests of its log, drawn at random, the bot works on the nearest.
     const uint32 questDraws = 3;
     // How often, in percent, a bot that turns to its quests goes to hand in a finished one.
@@ -146,10 +162,13 @@ protected:
     const float questGiverSearchRangeNewcomer = 500.0f;  // up to level 5
     // A turn-in spawn this close (2D) to a turn-in point is where the bot goes, at the spawn's height.
     const float turnInSpawnRadius = 60.0f;
-    // An objective target spawn this close (2D) to an objective point, standing more than objectiveHeightGap off
-    // the ground height there (in a cave or on a platform), is where the bot goes instead.
-    const float objectiveSpawnRadius = 80.0f;
-    const float objectiveHeightGap = 8.0f;
+    // The nearest spawn of an objective's target, looked for this far (2D) around an objective point, becomes the
+    // bot's point when the point is of no use: the target stands more than objectiveHeightGap above or below it (bots
+    // attack nothing more than INTERACTION_DISTANCE off their own height), or farther away than objectiveSightRange
+    // (LootDistance for an object to loot: bots pick up nothing farther away).
+    const float objectiveSpawnRadius = 300.0f;
+    const float objectiveHeightGap = 5.0f;
+    const float objectiveSightRange = 60.0f;
 };
 
 #endif

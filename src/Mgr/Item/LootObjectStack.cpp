@@ -26,6 +26,18 @@ bool IsGatheringSkill(uint32 skillId)
     return skillId == SKILL_SKINNING || skillId == SKILL_HERBALISM || skillId == SKILL_MINING ||
            skillId == SKILL_ENGINEERING;
 }
+
+// A quest object that hangs or lies higher than IsLootPossible takes (honeycombs, heads on poles), but that the server
+// lets a player at the bot's height open from right below it.
+bool IsHighQuestObjectInReach(WorldObject* object, Player* bot)
+{
+    constexpr float openRange = 5.0f;  // of the spells that open an object
+    GameObject* go = object->ToGameObject();
+    if (!go || go->GetPositionZ() < bot->GetPositionZ() || !go->ActivateToQuest(bot))
+        return false;
+
+    return go->IsAtInteractDistance(Position(go->GetPositionX(), go->GetPositionY(), bot->GetPositionZ()), openRange);
+}
 }  // namespace
 
 LootTarget::LootTarget(ObjectGuid guid) : guid(guid), asOfTime(time(nullptr)) {}
@@ -341,7 +353,8 @@ bool LootObject::IsLootPossible(Player* bot)
     if (!botAI)
         return false;
 
-    if (abs(worldObj->GetPositionZ() - bot->GetPositionZ()) > INTERACTION_DISTANCE - 2.0f)
+    if (abs(worldObj->GetPositionZ() - bot->GetPositionZ()) > INTERACTION_DISTANCE - 2.0f &&
+        !IsHighQuestObjectInReach(worldObj, bot))
         return false;
 
     Creature* creature = botAI->GetCreature(guid);

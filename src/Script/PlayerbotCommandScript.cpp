@@ -141,7 +141,7 @@ public:
         if (command.empty())
         {
             handler->SendErrorMessage("Usage: .playerbots inspect <bot> <query> (state, position, tpos, "
-                                      "movement, target, combat, hp, strategy, action, values, travel, budget)");
+                                      "movement, target, combat, hp, strategy, action, values, travel, rpg, budget)");
             return false;
         }
 

@@ -1176,6 +1176,23 @@ WorldPosition const* DCQuestSpawnIndex::FindObjectiveTargetNear(uint32 questId, 
     return nearest;
 }
 
+std::vector<uint32> DCQuestSpawnIndex::GetLootObjects(uint32 questId, int32 objectiveIdx)
+{
+    std::vector<uint32> objects;
+    Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+    if (!quest || objectiveIdx < QUEST_OBJECTIVES_COUNT || objectiveIdx >= EXPLORE_OBJECTIVE_IDX)
+        return objects;
+
+    ObjectiveSpawns const& spawns = GetObjectiveSpawns();
+    auto const sources = spawns.itemSources.find(quest->RequiredItemId[objectiveIdx - QUEST_OBJECTIVES_COUNT]);
+    if (sources != spawns.itemSources.end())
+        for (auto const& [isGameObject, entry] : sources->second)
+            if (isGameObject)
+                objects.push_back(entry);
+
+    return objects;
+}
+
 std::vector<DCQuestSpawnIndex::QuestTrigger> const& DCQuestSpawnIndex::GetQuestTriggers(uint32 questId)
 {
     ObjectiveSpawns const& spawns = GetObjectiveSpawns();

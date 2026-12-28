@@ -188,7 +188,7 @@ GrindTargetValue::ItemTarget GrindTargetValue::GetItemTarget(Creature* creature)
     {
         auto const status = questMap.find(use.questId);
         if (status == questMap.end() || status->second.Status != QUEST_STATUS_INCOMPLETE ||
-            botAI->lowPriorityQuest.count(use.questId))
+            botAI->IsLowPriorityQuest(use.questId))
             continue;
 
         Quest const* quest = sObjectMgr->GetQuestTemplate(use.questId);

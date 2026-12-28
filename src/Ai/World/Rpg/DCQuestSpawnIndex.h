@@ -90,6 +90,10 @@ WorldPosition const* FindStarterNear(uint32 mapId, uint32 phaseMask, TeamId team
 WorldPosition const* FindObjectiveTargetNear(uint32 questId, int32 objectiveIdx, uint32 mapId, uint32 phaseMask,
                                              float x, float y, float radius);
 
+// The objects (chests, crates, plants) whose loot gives the item of the quest's objective `objectiveIdx`; empty for any
+// other objective and before Init() ran.
+std::vector<uint32> GetLootObjects(uint32 questId, int32 objectiveIdx);
+
 // An area trigger that gives a quest objective to the player standing in it, and that objective:
 // EXPLORE_OBJECTIVE_IDX for an exploration (areatrigger_involvedrelation, or the trigger's SmartAI action 15), else
 // the kill objective the kill credit of the trigger's SmartAI (action 33) counts for.

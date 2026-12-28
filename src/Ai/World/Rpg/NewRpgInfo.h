@@ -204,6 +204,7 @@ struct NewRpgInfo
     uint32 questGiverLastTry{0};
     uint32 questLogOrganizedAt{0};  // last clean-up of a full quest log, see NewRpgBaseAction::OrganizeQuestLog
     GuidSet ignoredQuestGivers;  // skipped until the next IDLE
+    std::unordered_set<uint32> failedTurnIns;  // finished quests nobody took in, see NewRpgBaseAction::IsQuestGivenUp
     // END QUEST GIVER
 
     using RpgData = std::variant<

@@ -13,6 +13,8 @@
 #include "Define.h"
 #include "TravelMgr.h"
 
+class Player;
+
 // DarkChaos: the quest credits a player gets by talking to a creature, clicking it ("speak to", "wake", "free") or
 // using an item of the quest on it, alive or dead ("heal", "burn"): a kill credit, or the event of a quest without a
 // counted objective (its Explored flag).
@@ -44,7 +46,10 @@ struct Talk
     uint32 spellId;      // the item's spell of Way::Item
     int32 onlyOnMap;     // it also teleports the player to this map: only for a bot already there. -1: no teleport
     bool onDead{false};  // the item works on the dead creature only
-    float range{0.0f};   // how far from the creature the item works, 0 when only beside it
+    float range{0.0f};   // how far from the creature the item or the click's spell works, 0 when only beside it
+    uint32 needsItem{0};   // the option is only there, the click's spell only works, for a player who carries
+                           // `needsCount` of this item
+    uint32 needsCount{0};
 };
 
 // An item that reaches at least this far is used on a creature that would fight back.
@@ -65,6 +70,10 @@ void Init();
 
 // The ways to get the kill credit of creature `credit`, empty when talking gives none.
 std::vector<Talk> const& GetTalks(uint32 credit);
+
+// True when every way to get the kill credit by talking is closed to the player until they carry an item: the cores for
+// the pool, the notes for the lecture.
+bool WaitsForItems(Player const* player, uint32 credit);
 
 // The ways to get the event of the quest, empty when talking does not give it.
 std::vector<Talk> const& GetQuestTalks(uint32 questId);

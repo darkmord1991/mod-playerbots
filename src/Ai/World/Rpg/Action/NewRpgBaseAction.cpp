@@ -337,7 +337,10 @@ bool NewRpgBaseAction::InteractWithNpcOrGameObjectForQuest(ObjectGuid guid)
             botAI->RecordQuestAccepted(quest->GetQuestId());
             LOG_DEBUG("playerbots", "[New RPG] {} accept quest {}", bot->GetName(), quest->GetQuestId());
         }
-        if (bot->GetQuestStatus(item.QuestId) == QUEST_STATUS_COMPLETE && bot->CanRewardQuest(quest, 0, false))
+        // DarkChaos: the menu also lists a finished quest at its giver. If somebody else takes it, the server refuses the
+        // hand-in; it was still announced and counted as rewarded.
+        if (object->hasInvolvedQuest(item.QuestId) && bot->GetQuestStatus(item.QuestId) == QUEST_STATUS_COMPLETE &&
+            bot->CanRewardQuest(quest, 0, false))
         {
             TurnInQuest(quest, guid);
             if (botAI->GetMaster())
@@ -560,7 +563,7 @@ bool NewRpgBaseAction::OrganizeQuestLog()
             uint32 const questId = bot->GetQuestSlotQuestId(i);
             logKey ^= questId;
             logKey *= PressureLogHashPrime;
-            logKey ^= botAI->lowPriorityQuest.count(questId);
+            logKey ^= IsQuestGivenUp(questId);
             logKey *= PressureLogHashPrime;
         }
 
@@ -574,7 +577,7 @@ bool NewRpgBaseAction::OrganizeQuestLog()
     // quest it already failed to hand in is not kept.
     auto const awaitsTurnIn = [this](uint32 questId)
     {
-        if (bot->GetQuestStatus(questId) != QUEST_STATUS_COMPLETE || botAI->lowPriorityQuest.count(questId))
+        if (bot->GetQuestStatus(questId) != QUEST_STATUS_COMPLETE || IsQuestGivenUp(questId))
             return false;
 
         std::vector<POIInfo> poiInfo;
@@ -612,17 +615,28 @@ bool NewRpgBaseAction::OrganizeQuestLog()
             break;
 
         // If the bot can accept the quest again, it accepts and drops it in a loop.
-        botAI->lowPriorityQuest.insert(worstQuest->GetQuestId());
+        botAI->SetLowPriorityQuest(worstQuest->GetQuestId());
         freeSlotNum++;
     }
 
     return true;
 }
 
+// DarkChaos: a bot gives a quest up after five minutes without progress. Often it finds the rest on its way to other
+// quests, but the finished quest stayed given up: never handed in on purpose, and the first to go from a full log (up
+// to 155 of 1,787 on 2026-12-26). Once finished it counts again, unless the hand-in itself failed.
+bool NewRpgBaseAction::IsQuestGivenUp(uint32 questId)
+{
+    if (!botAI->IsLowPriorityQuest(questId))
+        return false;
+
+    return bot->GetQuestStatus(questId) != QUEST_STATUS_COMPLETE || botAI->rpgInfo.failedTurnIns.count(questId);
+}
+
 float NewRpgBaseAction::GetQuestPressureRank(Quest const* quest)
 {
     uint32 const questId = quest->GetQuestId();
-    if (botAI->lowPriorityQuest.count(questId))
+    if (IsQuestGivenUp(questId))
         return std::numeric_limits<float>::max();
 
     // Use x/y only: a height lookup can load the terrain of a far grid.
@@ -707,7 +721,7 @@ bool NewRpgBaseAction::SearchQuestGiverAndAcceptOrReward()
 
 bool NewRpgBaseAction::IsQuestAcceptableFromMenu(uint32 questId, Quest const* quest)
 {
-    if (botAI->lowPriorityQuest.find(questId) != botAI->lowPriorityQuest.end())
+    if (botAI->IsLowPriorityQuest(questId))
         return false;
 
     return bot->GetQuestStatus(questId) == QUEST_STATUS_NONE && bot->CanTakeQuest(quest, false) &&
@@ -732,8 +746,52 @@ static std::vector<float> GenerateRandomWeights(int n)
     return weights;
 }
 
+uint32 NewRpgBaseAction::GetQuestProgress(QuestStatusData const& status)
+{
+    uint32 progress = status.Explored;
+    for (uint16 const count : status.CreatureOrGOCount)
+        progress += count;
+    for (uint16 const count : status.ItemCount)
+        progress += count;
+
+    return progress;
+}
+
+uint32 NewRpgBaseAction::GetGoalsPutOff(uint32 questId, QuestStatusData const& status)
+{
+    return goalsPutOffQuest == questId && goalsPutOffProgress == GetQuestProgress(status) ? goalsPutOff : 0;
+}
+
+// DarkChaos: some goals count only after another one of the quest. The fires of Nursing the Wounds go out only for who
+// took the totem first, but nine of its ten points lie at the fires: bots stood there for five minutes and gave the
+// quest up. A goal without progress is put off now, and the quest given up when no open goal is left to try.
+bool NewRpgBaseAction::PutGoalOff(Quest const* quest, QuestStatusData const& status, int32 objectiveIdx)
+{
+    if (objectiveIdx < 0 || objectiveIdx >= QUEST_OBJECTIVES_COUNT + QUEST_ITEM_OBJECTIVES_COUNT)
+        return false;
+
+    // A goal that comes up a second time was the only one left to go to.
+    uint32 const before = GetGoalsPutOff(quest->GetQuestId(), status);
+    if (before & (1u << objectiveIdx))
+        return false;
+
+    uint32 const putOff = before | (1u << objectiveIdx);
+    bool otherGoal = false;
+    for (uint32 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredNpcOrGo[i] && status.CreatureOrGOCount[i] < quest->RequiredNpcOrGoCount[i])
+            otherGoal |= !(putOff & (1u << i));
+    for (uint32 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        if (quest->RequiredItemId[i] && status.ItemCount[i] < quest->RequiredItemCount[i])
+            otherGoal |= !(putOff & (1u << (QUEST_OBJECTIVES_COUNT + i)));
+
+    goalsPutOffQuest = otherGoal ? quest->GetQuestId() : 0;
+    goalsPutOff = putOff;
+    goalsPutOffProgress = GetQuestProgress(status);
+    return otherGoal;
+}
+
 bool NewRpgBaseAction::AddQuestPoi(uint32 questId, QuestPOI const& qPoi, std::vector<POIInfo>& poiInfo,
-                                   std::vector<POIInfo>& otherZone)
+                                   std::vector<POIInfo>& otherZone, float range)
 {
     if (qPoi.points.empty())
         return false;
@@ -747,7 +805,7 @@ bool NewRpgBaseAction::AddQuestPoi(uint32 questId, QuestPOI const& qPoi, std::ve
         dy += point.y * weights[i];
     }
 
-    if (bot->GetDistance2d(dx, dy) >= 1500.0f)
+    if (bot->GetDistance2d(dx, dy) >= range)
         return false;
 
     // DarkChaos: the ground height under the point is the top surface. A turn-in in a cave, a cellar or a building
@@ -868,25 +926,31 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
         std::remove_if(incompleteObjectiveIdx.begin(), incompleteObjectiveIdx.end(), givenByTrigger),
         incompleteObjectiveIdx.end());
 
-    // Get POIs to go
-    for (QuestPOI const& qPoi : *poiVector)
+    // DarkChaos: a talk whose option needs the items of the quest comes after them. Bots that went to the creature
+    // first found nothing to choose, waited five minutes and gave the quest up (The Death of the Eldest: taken 501
+    // times, handed in 122 times).
+    auto const waitsForItems = [this, quest](int32 idx)
     {
-        if (!IsPoiOnBotMap(qPoi.MapId))
-            continue;
+        return idx < QUEST_OBJECTIVES_COUNT && quest->RequiredNpcOrGo[idx] > 0 &&
+               DCQuestTalk::WaitsForItems(bot, static_cast<uint32>(quest->RequiredNpcOrGo[idx]));
+    };
+    if (!std::all_of(incompleteObjectiveIdx.begin(), incompleteObjectiveIdx.end(), waitsForItems))
+        std::erase_if(incompleteObjectiveIdx, waitsForItems);
 
-        bool inComplete = false;
-        for (uint32 objective : incompleteObjectiveIdx)
-        {
-            if (qPoi.ObjectiveIndex == static_cast<int32>(objective))
-            {
-                inComplete = true;
-                break;
-            }
-        }
-        if (!inComplete)
-            continue;
-        AddQuestPoi(questId, qPoi, poiInfo, otherZone);
-    }
+    uint32 const putOff = GetGoalsPutOff(questId, q_status);
+    auto const isPutOff = [putOff](int32 idx) { return (putOff & (1u << idx)) != 0; };
+    if (!std::all_of(incompleteObjectiveIdx.begin(), incompleteObjectiveIdx.end(), isPutOff))
+        std::erase_if(incompleteObjectiveIdx, isPutOff);
+
+    // Get POIs to go
+    auto const addPois = [&](float range)
+    {
+        for (QuestPOI const& qPoi : *poiVector)
+            if (IsPoiOnBotMap(qPoi.MapId) && std::find(incompleteObjectiveIdx.begin(), incompleteObjectiveIdx.end(),
+                                                       qPoi.ObjectiveIndex) != incompleteObjectiveIdx.end())
+                AddQuestPoi(questId, qPoi, poiInfo, otherZone, range);
+    };
+    addPois(questPoiRange);
 
     if (poiInfo.empty() && GetDCQuestSpawnPos(quest, poiInfo, toComplete))
         return true;
@@ -894,7 +958,26 @@ bool NewRpgBaseAction::GetQuestPOIPosAndObjectiveIdx(uint32 questId, std::vector
     if (poiInfo.empty())
         poiInfo = std::move(otherZone);
 
-    return !poiInfo.empty();
+    if (!poiInfo.empty())
+        return true;
+
+    // DarkChaos: a goal without a spawn (a talk, an item to use, an event) is not in the spawn index, so out of range
+    // it had no place at all: 1,600 bots held 2,900 such quests and handed in 40 of 100 they took, against 73 of the
+    // others. As for the spawns, the nearest place on the map then, on the maps the index is for.
+    std::vector<uint32> const& ownMaps = sPlayerbotAIConfig.DCQuestSpawnMaps;
+    if (std::find(ownMaps.begin(), ownMaps.end(), bot->GetMapId()) == ownMaps.end())
+        return false;
+
+    otherZone.clear();
+    addPois(std::numeric_limits<float>::max());
+    poiInfo.insert(poiInfo.end(), otherZone.begin(), otherZone.end());
+    if (poiInfo.empty())
+        return false;
+
+    POIInfo const nearest = *std::min_element(poiInfo.begin(), poiInfo.end(), [this](POIInfo const& a, POIInfo const& b)
+        { return bot->GetDistance2d(a.pos.x, a.pos.y) < bot->GetDistance2d(b.pos.x, b.pos.y); });
+    poiInfo = {nearest};
+    return true;
 }
 
 namespace
@@ -1158,8 +1241,8 @@ bool NewRpgBaseAction::RandomChangeStatus(std::vector<NewRpgStatus> candidateSta
             for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
             {
                 uint32 questId = bot->GetQuestSlotQuestId(slot);
-                if (!questId || botAI->lowPriorityQuest.find(questId) != botAI->lowPriorityQuest.end() ||
-                    !DCCraterQuestline::IsPlayable(questId) || !DCQuestSpawnIndex::IsPlayable(questId, bot->GetMapId()))
+                if (!questId || IsQuestGivenUp(questId) || !DCCraterQuestline::IsPlayable(questId) ||
+                    !DCQuestSpawnIndex::IsPlayable(questId, bot->GetMapId()))
                     continue;
 
                 // Kept in the log, but not worked on until the bot is close to its targets' level.
@@ -1331,8 +1414,8 @@ bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)
             for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
             {
                 uint32 questId = bot->GetQuestSlotQuestId(slot);
-                if (!questId || botAI->lowPriorityQuest.find(questId) != botAI->lowPriorityQuest.end() ||
-                    !DCCraterQuestline::IsPlayable(questId) || !DCQuestSpawnIndex::IsPlayable(questId, bot->GetMapId()))
+                if (!questId || IsQuestGivenUp(questId) || !DCCraterQuestline::IsPlayable(questId) ||
+                    !DCQuestSpawnIndex::IsPlayable(questId, bot->GetMapId()))
                     continue;
 
                 // Kept in the log, but not worked on until the bot is close to its targets' level.
@@ -1452,7 +1535,7 @@ bool NewRpgBaseAction::FollowCraterQuestline()
     {
         uint32 const questId = bot->GetQuestSlotQuestId(slot);
         uint32 const rank = DCCraterQuestline::GetRank(questId);
-        if (rank >= doRank || botAI->lowPriorityQuest.count(questId) || !DCCraterQuestline::IsPlayable(questId))
+        if (rank >= doRank || IsQuestGivenUp(questId) || !DCCraterQuestline::IsPlayable(questId))
             continue;
 
         Quest const* logQuest = sObjectMgr->GetQuestTemplate(questId);
@@ -1699,7 +1782,7 @@ bool NewRpgBaseAction::IsInBotZone(uint32 zoneId) const
 bool NewRpgBaseAction::CanPickUpCraterQuest(Quest const* quest)
 {
     uint32 const questId = quest->GetQuestId();
-    if (bot->GetQuestStatus(questId) != QUEST_STATUS_NONE || botAI->lowPriorityQuest.count(questId) ||
+    if (bot->GetQuestStatus(questId) != QUEST_STATUS_NONE || botAI->IsLowPriorityQuest(questId) ||
         DCCraterQuestline::GetStarterPositions(questId).empty())
         return false;
 

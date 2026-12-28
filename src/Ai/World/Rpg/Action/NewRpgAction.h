@@ -124,8 +124,21 @@ protected:
     };
     bool UseQuestObject(NewRpgInfo::DoQuest& data);
     bool AwaitQuestObjectCredit(NewRpgInfo::DoQuest& data);
-    GameObject* FindQuestObject(NewRpgInfo::DoQuest const& data, std::vector<uint32> const& entries);
+    // The nearest of these objects the bot can use, or loot for `loot`.
+    GameObject* FindQuestObject(NewRpgInfo::DoQuest const& data, std::vector<uint32> const& entries, float radius,
+                                bool loot);
+    // Counts the time spent on data.questObject, without fights and rests; true, and the object forgotten, once it
+    // has taken questObjectReachTime.
+    bool GiveUpQuestObject(NewRpgInfo::DoQuest& data);
     QuestObjectOpening GetQuestObjectOpening(GameObject* object);
+    // Whether the object stands there ready to be used by this bot, and how its lock opens.
+    bool IsQuestObjectReady(GameObject* object);
+    QuestObjectOpening GetQuestLockOpening(GameObject* object);
+
+    // DarkChaos: an objective whose item lies in objects: walks to the nearest one, which the loot strategy opens.
+    // That strategy sees nothing beyond LootDistance, and the short random steps around the point seldom lead there.
+    bool WalkToQuestLoot(NewRpgInfo::DoQuest& data);
+    bool IsQuestLoot(GameObject* object);
 
     // DarkChaos: an objective whose credit a creature gives by gossip, spell click or the quest's item used on it
     // (NewRpgDoTalk.cpp).
@@ -164,6 +177,7 @@ protected:
     // Object objectives: the bot looks for a usable object this close to itself once it is this close to its
     // point, at most this often, and leaves an object it has not reached in questObjectReachTime.
     const float questObjectSearchRadius = 40.0f;
+    const float questLootSearchRadius = 60.0f;
     const uint32 questObjectSearchGap = NewRpgInfo::DoQuest::searchGap;
     const uint32 questObjectReachTime = 30 * IN_MILLISECONDS;
     // Two calls further apart than this had a fight, a rest or another action between them.

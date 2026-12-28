@@ -20,9 +20,11 @@
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "ObjectMgr.h"
+#include "Player.h"
 #include "QueryResult.h"
 #include "QuestDef.h"
 #include "SmartScriptMgr.h"
+#include "Spell.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 
@@ -347,6 +349,56 @@ float ItemRange(SpellInfo const* info)
     return aimed ? info->GetMaxRange(info->IsPositive()) : 0.0f;
 }
 
+// How far from the creature a player may stand when they cast the spell of a click, from body to body as
+// WorldObject::IsWithinDistInMap measures it. 0 when the distance does not matter.
+float ClickRange(SpellInfo const* info)
+{
+    // Unit::IsWithinMeleeRange as Spell::CheckRange asks at the end of the cast.
+    constexpr float meleeRange = 3.0f;
+    float range = ItemRange(info);
+    if (range > 0.0f && info->RangeEntry && (info->RangeEntry->Flags & SPELL_RANGE_MELEE))
+        range = std::min(range, meleeRange);
+
+    // An area is measured from the middle of the player.
+    for (SpellEffectInfo const& effect : info->Effects)
+    {
+        if (!effect.IsEffect() || !effect.IsTargetingArea() || !effect.HasRadius())
+            continue;
+
+        float const reach = std::max(effect.CalcRadius() - DEFAULT_COMBAT_REACH, 1.0f);
+        range = range > 0.0f ? std::min(range, reach) : reach;
+    }
+
+    return range;
+}
+
+// Notes the item without which a gossip option is not shown. Left open when the conditions offer a choice.
+void SetNeededItem(Talk& talk)
+{
+    GossipMenuItemsMapBounds const bounds = sObjectMgr->GetGossipMenuItemsMapBounds(talk.menuId);
+    for (auto itr = bounds.first; itr != bounds.second; ++itr)
+    {
+        if (itr->second.OptionID != talk.optionId)
+            continue;
+
+        ConditionList const& conditions = itr->second.Conditions;
+        for (Condition const* condition : conditions)
+        {
+            if (condition->ElseGroup != conditions.front()->ElseGroup)
+            {
+                talk.needsItem = 0;
+                return;
+            }
+
+            if (condition->ConditionType != CONDITION_ITEM || condition->NegativeCondition || talk.needsItem)
+                continue;
+
+            talk.needsItem = condition->ConditionValue1;
+            talk.needsCount = std::max<uint32>(condition->ConditionValue2, 1);
+        }
+    }
+}
+
 void AddTalk(std::vector<Talk>& talks, Talk const& talk)
 {
     auto const same = [&talk](Talk const& other)
@@ -604,6 +656,12 @@ size_t LoadClicks(std::unordered_set<uint32> const& wanted, std::unordered_set<u
                         outcomes.push_back(FollowEvent(events, e));
             }
 
+            // The player's spell has its own range and may ask for an item: a bot that clicked from where it could
+            // just talk was out of range at the end of the cast.
+            float const range = playerCasts ? ClickRange(info) : 0.0f;
+            uint32 const needsItem = playerCasts && info->Reagent[0] > 0 ? static_cast<uint32>(info->Reagent[0]) : 0;
+            uint32 const needsCount = needsItem ? std::max<uint32>(info->ReagentCount[0], 1) : 0;
+
             for (Outcome const& outcome : outcomes)
             {
                 if (outcome.leaves)
@@ -615,7 +673,8 @@ size_t LoadClicks(std::unordered_set<uint32> const& wanted, std::unordered_set<u
                         continue;
 
                     AddTalk((credit.isQuest ? QuestTalks : Talks)[credit.id],
-                            {entry, Way::Click, 0, 0, credit.delay, 0, outcome.teleportMap});
+                            {entry, Way::Click, 0, 0, credit.delay, 0, outcome.teleportMap, false, range, needsItem,
+                             needsCount});
                     if (credit.isQuest)
                         Spawns[entry];
                 }
@@ -697,6 +756,7 @@ void DCQuestTalk::Init()
                         talk.way = Way::Option;
                         talk.menuId = e.event.gossip.sender;
                         talk.optionId = e.event.gossip.action;
+                        SetNeededItem(talk);
                         break;
                     case SMART_EVENT_ON_SPELLCLICK:
                         // A vehicle's click seats the bot, which would not get off again.
@@ -808,6 +868,14 @@ std::vector<DCQuestTalk::ItemUse> const& DCQuestTalk::GetItemUses(uint32 creatur
     static std::vector<ItemUse> const none;
     auto const uses = ItemUses.find(creature);
     return uses != ItemUses.end() ? uses->second : none;
+}
+
+bool DCQuestTalk::WaitsForItems(Player const* player, uint32 credit)
+{
+    std::vector<Talk> const& talks = GetTalks(credit);
+    return !talks.empty() &&
+           std::all_of(talks.begin(), talks.end(), [player](Talk const& talk)
+                       { return talk.needsItem && player->GetItemCount(talk.needsItem) < talk.needsCount; });
 }
 
 std::vector<uint32> const& DCQuestTalk::GetCreditObjects(uint32 credit)

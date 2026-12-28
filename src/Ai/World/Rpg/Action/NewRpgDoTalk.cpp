@@ -83,6 +83,14 @@ DCQuestTalk::Talk const* FindItemUse(std::vector<DCQuestTalk::Talk> const& talks
                                   { return talk.way == DCQuestTalk::Way::Item && IsWith(talk, creature); });
     return use != talks.end() ? &*use : nullptr;
 }
+
+// The click on this creature, null when there is none.
+DCQuestTalk::Talk const* FindClick(std::vector<DCQuestTalk::Talk> const& talks, Creature const* creature)
+{
+    auto const click = std::find_if(talks.begin(), talks.end(), [creature](DCQuestTalk::Talk const& talk)
+                                    { return talk.way == DCQuestTalk::Way::Click && IsWith(talk, creature); });
+    return click != talks.end() ? &*click : nullptr;
+}
 }  // namespace
 
 std::vector<DCQuestTalk::Talk> NewRpgDoQuestAction::GetObjectiveTalks(Quest const* quest, int32 objectiveIdx)
@@ -173,7 +181,9 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
         if (pause > questObjectPause)
             data.questTalkerSince += pause;
 
-        if (getMSTimeDiff(data.questTalkerSince, now) >= questObjectReachTime)
+        // A click is tried from where the bot got to when it gets no closer.
+        bool const late = getMSTimeDiff(data.questTalkerSince, now) >= questObjectReachTime;
+        if (late && (!FindClick(talks, talker) || !talker->IsWithinDistInMap(bot, INTERACTION_DISTANCE)))
         {
             // Out of reach: another one may stand better.
             data.questTalkedTo.push_back(data.questTalker);
@@ -181,8 +191,11 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
             return false;
         }
 
-        MoveToQuestTalker(talker, distance);
-        return true;
+        if (!late)
+        {
+            MoveToQuestTalker(talker, distance);
+            return true;
+        }
     }
 
     if (bot->IsNonMeleeSpellCast(false))
@@ -194,8 +207,8 @@ bool NewRpgDoQuestAction::TalkForQuest(NewRpgInfo::DoQuest& data)
         return false;
 
     // An item is used standing and on foot, and not before its cooldown is over: the bot goes on with its other work
-    // until then, or waits a moment beside a creature it would else kill.
-    if (TakesItem(talks, talker->GetEntry()) && (bot->isMoving() || bot->IsMounted()))
+    // until then, or waits a moment beside a creature it would else kill. The spell of a click asks for the same.
+    if ((TakesItem(talks, talker->GetEntry()) || FindClick(talks, talker)) && (bot->isMoving() || bot->IsMounted()))
     {
         if (bot->isMoving())
             bot->StopMoving();
@@ -264,6 +277,7 @@ void NewRpgDoQuestAction::TalkTo(Creature* talker, DCQuestTalk::Talk const& talk
     ObjectGuid const guid = talker->GetGUID();
     if (talk.way == DCQuestTalk::Way::Click)
     {
+        bot->SetFacingToObject(talker);
         WorldPacket packet(CMSG_SPELLCLICK, 8);
         packet << guid;
         bot->GetSession()->HandleSpellClick(packet);
@@ -445,6 +459,10 @@ bool NewRpgDoQuestAction::IsQuestTalker(Creature* creature, std::vector<DCQuestT
 float NewRpgDoQuestAction::GetQuestTalkDistance(Creature* talker, std::vector<DCQuestTalk::Talk> const& talks)
 {
     DCQuestTalk::Talk const* use = FindItemUse(talks, talker);
+    DCQuestTalk::Talk const* click = use ? nullptr : FindClick(talks, talker);
+    if (click && click->range > 0.0f)
+        return std::clamp(click->range - 1.0f, 1.0f, INTERACTION_DISTANCE);
+
     if (!use || use->range <= 0.0f)
         return INTERACTION_DISTANCE;
 

@@ -6607,6 +6607,13 @@ std::string const PlayerbotAI::HandleRemoteCommand(std::string const command)
 
         return out.str();
     }
+    else if (command == "rpg")
+    {
+        // DarkChaos: what the bot does in the open world and for which quest, in one line for the console.
+        std::string out = rpgInfo.ToString();
+        std::replace(out.begin(), out.end(), '\n', ' ');
+        return out;
+    }
     else if (command == "budget")
     {
         std::ostringstream out;
@@ -8115,6 +8122,20 @@ void PlayerbotAI::RecordQuestStuck(uint32 questId, QuestStuckReason reason)
     uint64 const key = (static_cast<uint64>(questId) << 8) | static_cast<uint64>(reason);
     if (reportedQuestStuck.insert(key).second)
         ++rpgStatistic.byQuest[questId].stuck[static_cast<size_t>(reason)];
+}
+
+void PlayerbotAI::SetLowPriorityQuest(uint32 questId)
+{
+    lowPriorityQuests[questId] = getMSTime();
+}
+
+bool PlayerbotAI::IsLowPriorityQuest(uint32 questId) const
+{
+    // Taken again within two hours, 23 of 100 such quests were handed in, after six hours and more 38.
+    constexpr uint32 lowPriorityQuestTime = 6 * HOUR * IN_MILLISECONDS;
+
+    auto const itr = lowPriorityQuests.find(questId);
+    return itr != lowPriorityQuests.end() && GetMSTimeDiffToNow(itr->second) < lowPriorityQuestTime;
 }
 
 uint32 PlayerbotAI::GetReactDelay()

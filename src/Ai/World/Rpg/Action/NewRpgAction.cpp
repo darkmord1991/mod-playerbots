@@ -275,6 +275,12 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
                 info.ChangeToWanderRandom();
                 return true;
             }
+            // DarkChaos: a walk that takes longer than a quest may will not end any more.
+            if (info.HasStatusPersisted(statusDoQuestDuration))
+            {
+                info.ChangeToIdle();
+                return true;
+            }
             break;
         }
         case RPG_GO_CAMP:
@@ -286,6 +292,11 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
             if (bot->GetExactDist(originalPos) < 10.0f)
             {
                 info.ChangeToWanderNpc();
+                return true;
+            }
+            if (info.HasStatusPersisted(statusDoQuestDuration))
+            {
+                info.ChangeToIdle();
                 return true;
             }
             break;
@@ -322,6 +333,11 @@ bool NewRpgStatusUpdateAction::Execute(Event /*event*/)
         case RPG_TRAVEL_FLIGHT:
         {
             auto& data = std::get<NewRpgInfo::TravelFlight>(info.data);
+            if (!data.inFlight && info.HasStatusPersisted(statusDoQuestDuration))
+            {
+                info.ChangeToIdle();
+                return true;
+            }
             if (data.inFlight && !bot->IsInFlight())
             {
                 if (AI_VALUE(ObjectGuid, "new rpg quest giver").IsEmpty())
@@ -614,6 +630,16 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
         std::vector<POIInfo> poiInfo;
         if (!GetQuestPOIPosAndObjectiveIdx(questId, poiInfo))
         {
+            // DarkChaos: a goal was put off and the others have no place to go to: that was the last one to try.
+            if (goalsPutOff && goalsPutOffQuest == questId)
+            {
+                botAI->SetLowPriorityQuest(questId);
+                botAI->RecordQuestAbandoned(questId, QuestAbandonReason::NoProgress);
+                LOG_DEBUG("playerbots", "[New RPG] {} marked as abandoned quest {}", bot->GetName(), questId);
+                botAI->rpgInfo.ChangeToIdle();
+                return true;
+            }
+
             // can't find a poi pos to go, stop doing quest for now
             botAI->RecordQuestStuck(questId, QuestStuckReason::NoPoi);
             botAI->rpgInfo.ChangeToIdle();
@@ -635,18 +661,27 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
             return false;
 
         // DarkChaos: that height is the top surface. When the targets near the point stand in a cave or a mine
-        // below it (or on a platform above), the bot never fights them: it only attacks within 5 yd of its own
-        // height. Go to the nearest target spawn then, and always for an object to use or a creature to talk to.
+        // below it (or on a platform or a ledge above), the bot never fights them: it only attacks within 5 yd of its
+        // own height. Nor does it when they stand out of sight. Go to the nearest target spawn then, and always for an
+        // object to use or a creature to talk to.
         if (!poiInfo[rndIdx].z)
         {
             Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
             bool const useObject =
                 !QuestObjectEntries(quest, objectiveIdx).empty() ||
                 !GetObjectiveTalks(quest, objectiveIdx).empty() || WalkUpReach(quest, objectiveIdx) > 0.0f;
+            // Where the point itself gives the credit, a target out of sight is no reason to leave it.
+            float const radius =
+                useObject ? questObjectSpawnRadius
+                : DCQuestSpawnIndex::IsPointGoal(questId, bot->GetMapId(), objectiveIdx) ? objectiveSightRange
+                                                                                         : objectiveSpawnRadius;
             WorldPosition const* target = DCQuestSpawnIndex::FindObjectiveTargetNear(
-                questId, objectiveIdx, bot->GetMapId(), DCQuestSpawnIndex::GetQuestPhaseMask(bot), dx, dy,
-                useObject ? questObjectSpawnRadius : objectiveSpawnRadius);
-            if (target && (useObject || std::fabs(target->GetPositionZ() - dz) > objectiveHeightGap))
+                questId, objectiveIdx, bot->GetMapId(), DCQuestSpawnIndex::GetQuestPhaseMask(bot), dx, dy, radius);
+            float const sightRange = DCQuestSpawnIndex::GetLootObjects(questId, objectiveIdx).empty()
+                                         ? objectiveSightRange
+                                         : sPlayerbotAIConfig.LootDistance;
+            if (target && (useObject || std::fabs(target->GetPositionZ() - dz) > objectiveHeightGap ||
+                           target->GetExactDist2d(dx, dy) > sightRange))
             {
                 dx = target->GetPositionX();
                 dy = target->GetPositionY();
@@ -741,12 +776,12 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
                 quest->RequiredItemCount[currentObjective - QUEST_OBJECTIVES_COUNT])
                 hasProgression = true;
         }
-        if (!hasProgression)
+        if (!hasProgression && !PutGoalOff(quest, q_status, currentObjective))
         {
             // we has reach the poi for more than 5 mins but no progession
             // may not be able to complete this quest, marked as abandoned
             /// @TODO: It may be better to make lowPriorityQuest a global set shared by all bots (or saved in db)
-            botAI->lowPriorityQuest.insert(questId);
+            botAI->SetLowPriorityQuest(questId);
             botAI->RecordQuestAbandoned(questId, QuestAbandonReason::NoProgress);
             LOG_DEBUG("playerbots", "[New RPG] {} marked as abandoned quest {}", bot->GetName(), questId);
             botAI->rpgInfo.ChangeToIdle();
@@ -764,6 +799,9 @@ bool NewRpgDoQuestAction::DoIncompleteQuest(NewRpgInfo::DoQuest& data)
     if (data.triggerId)
         return MoveTo(data.pos.GetMapId(), data.pos.GetPositionX(), data.pos.GetPositionY(), data.pos.GetPositionZ(),
                       false, false, false, true);
+
+    if (WalkToQuestLoot(data))
+        return true;
 
     // At the POI: keep the bot actively placed but avoid large
     // random 20yd hops that look like pacing back and forth. A small
@@ -817,7 +855,7 @@ bool NewRpgDoQuestAction::CreditPointGoal(NewRpgInfo::DoQuest& data)
     }
 
     // No room for the item, or the core refused the credit: it would do so again.
-    botAI->lowPriorityQuest.insert(questId);
+    botAI->SetLowPriorityQuest(questId);
     botAI->RecordQuestAbandoned(questId, QuestAbandonReason::NoProgress);
     LOG_DEBUG("playerbots", "[New RPG] {} got no credit for objective {} of quest {} at its map point", bot->GetName(),
               objectiveIdx, questId);
@@ -888,7 +926,7 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
             return false;
 
         data.questObjectSearchedAt = getMSTime();
-        object = FindQuestObject(data, entries);
+        object = FindQuestObject(data, entries, questObjectSearchRadius, false);
         if (!object)
             return false;
 
@@ -909,19 +947,8 @@ bool NewRpgDoQuestAction::UseQuestObject(NewRpgInfo::DoQuest& data)
 
     if (!inReach)
     {
-        // A fight or a rest on the way is no time spent walking to the object.
-        uint32 const now = getMSTime();
-        uint32 const pause = getMSTimeDiff(data.questObjectApproachedAt, now);
-        data.questObjectApproachedAt = now;
-        if (pause > questObjectPause)
-            data.questObjectSince += pause;
-
-        if (getMSTimeDiff(data.questObjectSince, now) >= questObjectReachTime)
-        {
-            data.unreachableQuestObject = data.questObject;
-            data.questObject.Clear();
+        if (GiveUpQuestObject(data))
             return false;
-        }
 
         MoveWorldObjectTo(data.questObject, questObjectApproachDistance);
         return true;
@@ -1042,16 +1069,75 @@ bool NewRpgDoQuestAction::AwaitQuestObjectCredit(NewRpgInfo::DoQuest& data)
     return true;
 }
 
-GameObject* NewRpgDoQuestAction::FindQuestObject(NewRpgInfo::DoQuest const& data, std::vector<uint32> const& entries)
+bool NewRpgDoQuestAction::GiveUpQuestObject(NewRpgInfo::DoQuest& data)
+{
+    // A fight or a rest on the way is no time spent on the object.
+    uint32 const now = getMSTime();
+    uint32 const pause = getMSTimeDiff(data.questObjectApproachedAt, now);
+    data.questObjectApproachedAt = now;
+    if (pause > questObjectPause)
+        data.questObjectSince += pause;
+
+    if (getMSTimeDiff(data.questObjectSince, now) < questObjectReachTime)
+        return false;
+
+    data.unreachableQuestObject = data.questObject;
+    data.questObject.Clear();
+    return true;
+}
+
+bool NewRpgDoQuestAction::WalkToQuestLoot(NewRpgInfo::DoQuest& data)
+{
+    std::vector<uint32> const entries = DCQuestSpawnIndex::GetLootObjects(data.questId, data.objectiveIdx);
+    if (entries.empty() || !bot->IsAlive() || bot->IsInCombat())
+        return false;
+
+    GameObject* object = data.questObject ? botAI->GetGameObject(data.questObject) : nullptr;
+    if (!object || std::find(entries.begin(), entries.end(), object->GetEntry()) == entries.end() ||
+        !IsQuestLoot(object))
+    {
+        data.questObject.Clear();
+        if (data.questObjectSearchedAt && GetMSTimeDiffToNow(data.questObjectSearchedAt) < questObjectSearchGap)
+            return false;
+
+        data.questObjectSearchedAt = getMSTime();
+        object = FindQuestObject(data, entries, questLootSearchRadius, true);
+        if (!object)
+            return false;
+
+        data.questObject = object->GetGUID();
+        data.questObjectSince = getMSTime();
+        data.questObjectApproachedAt = data.questObjectSince;
+    }
+
+    if (GiveUpQuestObject(data))
+        return false;
+
+    // Next to the object the bot stands still until the loot strategy has opened it.
+    if (!object->IsWithinDistInMap(bot, questObjectApproachDistance + 1.0f))
+        MoveWorldObjectTo(data.questObject, questObjectApproachDistance);
+
+    return true;
+}
+
+bool NewRpgDoQuestAction::IsQuestLoot(GameObject* object)
+{
+    return object->GetGoType() == GAMEOBJECT_TYPE_CHEST && IsQuestObjectReady(object) &&
+           bot->CanSeeOrDetect(object) && GetQuestLockOpening(object).opens;
+}
+
+GameObject* NewRpgDoQuestAction::FindQuestObject(NewRpgInfo::DoQuest const& data, std::vector<uint32> const& entries,
+                                                 float radius, bool loot)
 {
     std::list<GameObject*> objects;
-    bot->GetGameObjectListWithEntryInGrid(objects, entries, questObjectSearchRadius);
+    bot->GetGameObjectListWithEntryInGrid(objects, entries, radius);
 
     GameObject* nearest = nullptr;
-    float nearestDist = questObjectSearchRadius;
+    float nearestDist = radius;
     for (GameObject* object : objects)
     {
-        if (object->GetGUID() == data.unreachableQuestObject || !GetQuestObjectOpening(object).opens)
+        if (object->GetGUID() == data.unreachableQuestObject ||
+            !(loot ? IsQuestLoot(object) : GetQuestObjectOpening(object).opens))
             continue;
 
         float const dist = bot->GetExactDist(object);
@@ -1067,22 +1153,31 @@ GameObject* NewRpgDoQuestAction::FindQuestObject(NewRpgInfo::DoQuest const& data
 
 NewRpgDoQuestAction::QuestObjectOpening NewRpgDoQuestAction::GetQuestObjectOpening(GameObject* object)
 {
-    QuestObjectOpening opening;
-
     // Only a goober gives the credit of an object objective when used (GameObject::Use).
     if ((object->GetGoType() != GAMEOBJECT_TYPE_GOOBER && !DCQuestTalk::IsCreditObject(object->GetEntry())) ||
-        !object->isSpawned() || object->GetGoState() != GO_STATE_READY || !bot->InSamePhase(object) ||
+        !IsQuestObjectReady(object))
+        return {};
+
+    return GetQuestLockOpening(object);
+}
+
+bool NewRpgDoQuestAction::IsQuestObjectReady(GameObject* object)
+{
+    if (!object->isSpawned() || object->GetGoState() != GO_STATE_READY || !bot->InSamePhase(object) ||
         object->IsHostileTo(bot))
-        return opening;
+        return false;
 
     if (object->HasGameObjectFlag(GO_FLAG_IN_USE) || object->HasGameObjectFlag(GO_FLAG_LOCKED) ||
         object->HasGameObjectFlag(GO_FLAG_NOT_SELECTABLE))
-        return opening;
+        return false;
 
     // Quest objects are usable only by a player who still needs them.
-    if (object->HasGameObjectFlag(GO_FLAG_INTERACT_COND) && !object->ActivateToQuest(bot))
-        return opening;
+    return !object->HasGameObjectFlag(GO_FLAG_INTERACT_COND) || object->ActivateToQuest(bot);
+}
 
+NewRpgDoQuestAction::QuestObjectOpening NewRpgDoQuestAction::GetQuestLockOpening(GameObject* object)
+{
+    QuestObjectOpening opening;
     uint32 const lockId = object->GetGOInfo()->GetLockId();
     if (!lockId)
     {
@@ -1178,7 +1273,8 @@ bool NewRpgDoQuestAction::DoCompletedQuest(NewRpgInfo::DoQuest& data)
     {
         // e.g. Can not reward quest to gameobjects
         /// @TODO: It may be better to make lowPriorityQuest a global set shared by all bots (or saved in db)
-        botAI->lowPriorityQuest.insert(questId);
+        botAI->SetLowPriorityQuest(questId);
+        botAI->rpgInfo.failedTurnIns.insert(questId);
         botAI->RecordQuestAbandoned(questId, QuestAbandonReason::CannotTurnIn);
         LOG_DEBUG("playerbots", "[New RPG] {} marked as abandoned quest {}", bot->GetName(), questId);
         botAI->rpgInfo.ChangeToIdle();
@@ -1207,7 +1303,7 @@ bool NewRpgDoQuestAction::PickUpQuest(NewRpgInfo::DoQuest& data)
     // At the quest giver and still without the quest: it will not give it to this bot.
     if (GetMSTimeDiffToNow(data.lastReachPOI) >= pickUpStayTime)
     {
-        botAI->lowPriorityQuest.insert(data.questId);
+        botAI->SetLowPriorityQuest(data.questId);
         botAI->RecordQuestStuck(data.questId, QuestStuckReason::GiverTimeout);
         LOG_DEBUG("playerbots", "[New RPG] {} could not pick up quest {} at its quest giver", bot->GetName(),
                   data.questId);
