@@ -10,6 +10,7 @@
 #include "ItemPackets.h"
 #include "ItemUsageValue.h"
 #include "ItemVisitors.h"
+#include "PlayerbotFactory.h"
 #include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
 #include "StatsWeightCalculator.h"
@@ -171,6 +172,10 @@ void EquipAction::EquipItem(Item* item)
         {
             if (!AutoEquipToSlot(bot, item, EQUIPMENT_SLOT_RANGED))
                 return;
+
+            // DarkChaos: nothing else changes the ammunition before the next refresh, and a bow shoots no bullets
+            if (sRandomPlayerbotMgr.IsRandomBot(bot))
+                PlayerbotFactory(bot, bot->GetLevel()).InitAmmo();
 
             std::ostringstream out;
             out << "Equipping " << chat->FormatItem(itemProto) << " in ranged slot";
