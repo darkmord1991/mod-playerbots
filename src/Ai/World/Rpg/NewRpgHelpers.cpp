@@ -20,6 +20,8 @@
 #include "QuestDef.h"
 #include "World.h"
 
+#include <algorithm>
+
 namespace NewRpgHelpers
 {
 bool CanInteractWithQuestGiver(Player* bot, Object* questGiver)
@@ -252,7 +254,10 @@ bool HasKillTargetAboveBot(Player* bot, Quest const* quest)
     QuestStatusMap const& statusMap = bot->getQuestStatusMap();
     auto const status = statusMap.find(quest->GetQuestId());
     QuestStatusData const* progress = status != statusMap.end() ? &status->second : nullptr;
-    uint32 const targetLevel = GetHighestKillTargetLevel(quest, bot->GetFactionTemplateEntry(), progress);
+    // The quest names the stock creature; on a copied zone the index knows the level of what gives the credit there.
+    uint32 const targetLevel =
+        std::max(GetHighestKillTargetLevel(quest, bot->GetFactionTemplateEntry(), progress),
+                 DCQuestSpawnIndex::GetFightLevel(quest, bot->GetMapId(), bot->GetTeamId(), progress));
     return int32(targetLevel) > int32(bot->GetLevel()) + QUEST_MAX_LEVELS_ABOVE_BOT;
 }
 

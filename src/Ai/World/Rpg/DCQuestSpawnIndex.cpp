@@ -236,10 +236,58 @@ bool MayCreditAtPoint(Quest const* quest)
            !quest->GetType() && quest->GetSuggestedPlayers() < 2;
 }
 
+// The player factions of both teams (each team's first race), index TeamId.
+std::array<FactionTemplateEntry const*, 2> GetTeamFactions()
+{
+    std::array<FactionTemplateEntry const*, 2> factions{};
+    for (TeamId const team : {TEAM_ALLIANCE, TEAM_HORDE})
+        if (ChrRacesEntry const* race = sChrRacesStore.LookupEntry(team == TEAM_ALLIANCE ? RACE_HUMAN : RACE_ORC))
+            factions[team] = sFactionTemplateStore.LookupEntry(race->FactionID);
+
+    return factions;
+}
+
+// The level of a creature that a player of this faction has to fight for a quest, 0 for one that is friendly, cannot
+// be attacked or is there to be talked to. The rules of NewRpgHelpers::GetHighestKillTargetLevel.
+uint8 GetLevelToFight(uint32 entry, FactionTemplateEntry const* playerFaction)
+{
+    CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(entry);
+    if (!creature || (creature->flags_extra & CREATURE_FLAG_EXTRA_TRIGGER) ||
+        (creature->unit_flags & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_IMMUNE_TO_PC)))
+        return 0;
+
+    FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(creature->faction);
+    if (!faction || !playerFaction || faction->IsFriendlyTo(*playerFaction))
+        return 0;
+
+    if (creature->npcflag && !faction->IsHostileTo(*playerFaction))
+        return 0;
+
+    return creature->minlevel;
+}
+
+// The lowest level among the creatures, 0 as soon as one of them needs no fight.
+uint8 GetLowestLevelToFight(std::vector<uint32> const& entries, FactionTemplateEntry const* playerFaction)
+{
+    uint8 lowest = 0;
+    for (uint32 entry : entries)
+    {
+        uint8 const level = GetLevelToFight(entry, playerFaction);
+        if (!level)
+            return 0;
+
+        if (!lowest || level < lowest)
+            lowest = level;
+    }
+    return lowest;
+}
+
 struct QuestSpawns
 {
     bool playable{true};
     uint32 pointGoals{0};  // one bit per objective index, see DCQuestSpawnIndex::IsPointGoal
+    // [team][objective index], see DCQuestSpawnIndex::GetFightLevel; 0 = no fight needed
+    std::array<std::array<uint8, DCQuestSpawnIndex::EXPLORE_OBJECTIVE_IDX>, 2> fightLevels{};
     SpawnList enders;
     std::array<SpawnList, QUEST_OBJECTIVES_COUNT> objectives;
 };
@@ -528,6 +576,14 @@ void Index::BuildMap(uint32 mapId)
     bool const pointMap = std::find(pointMaps.begin(), pointMaps.end(), mapId) != pointMaps.end();
     uint32 creditedAtPoint = 0;
 
+    std::array<FactionTemplateEntry const*, 2> const teamFactions = GetTeamFactions();
+    auto const setFightLevels = [&teamFactions](QuestSpawns& spawns, uint32 objectiveIdx,
+                                                std::vector<uint32> const& entries)
+    {
+        for (size_t team = 0; team < teamFactions.size(); ++team)
+            spawns.fightLevels[team][objectiveIdx] = GetLowestLevelToFight(entries, teamFactions[team]);
+    };
+
     std::unordered_map<uint32, QuestSpawns>& byQuest = byMap[mapId];
     std::vector<uint32> unplayable;
     for (uint32 questId : quests)
@@ -564,6 +620,15 @@ void Index::BuildMap(uint32 mapId)
             else
                 AppendSpawns(positions, goSpawns, static_cast<uint32>(-target));
 
+            if (target > 0 && DCQuestTalk::GetCreditObjects(static_cast<uint32>(target)).empty() &&
+                DCQuestTalk::GetScriptedSources(static_cast<uint32>(target)).empty())
+            {
+                std::vector<uint32> toFight = creditedBy[static_cast<uint32>(target)];
+                if (creatureSpawns.count(static_cast<uint32>(target)))
+                    toFight.push_back(static_cast<uint32>(target));
+                setFightLevels(spawns, i, toFight);
+            }
+
             if (!positions.empty())
                 continue;
 
@@ -582,6 +647,27 @@ void Index::BuildMap(uint32 mapId)
                 spawns.pointGoals |= 1u << i;
             else if (positions.empty())
                 spawns.playable = false;
+        }
+
+        for (uint32 i = 0; droppers != ItemDroppers.end() && i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        {
+            uint32 const item = quest->RequiredItemId[i];
+            auto const sources = item && item != quest->GetSrcItemId() ? droppers->second.find(item)
+                                                                       : droppers->second.end();
+            if (sources == droppers->second.end() ||
+                std::find(std::begin(quest->ItemDrop), std::end(quest->ItemDrop), item) != std::end(quest->ItemDrop))
+                continue;
+
+            bool inObject = false;
+            std::vector<uint32> toFight;
+            for (auto const& [isGameObject, entry] : sources->second)
+            {
+                inObject |= isGameObject;
+                if (!isGameObject)
+                    toFight.push_back(entry);
+            }
+            if (!inObject)
+                setFightLevels(spawns, QUEST_OBJECTIVES_COUNT + i, toFight);
         }
 
         // Only for quests given here: a quest merely turned in here may have been done elsewhere.
@@ -976,6 +1062,32 @@ std::vector<WorldPosition> DCQuestSpawnIndex::GetObjectivePositions(uint32 quest
     QuestSpawns const* quest = FindQuest(questId, mapId);
     return quest && objectiveIdx < QUEST_OBJECTIVES_COUNT ? InSight(quest->objectives[objectiveIdx], phaseMask)
                                                           : std::vector<WorldPosition>{};
+}
+
+uint32 DCQuestSpawnIndex::GetFightLevel(Quest const* quest, uint32 mapId, TeamId teamId,
+                                       QuestStatusData const* progress)
+{
+    QuestSpawns const* spawns = teamId < TEAM_NEUTRAL ? FindQuest(quest->GetQuestId(), mapId) : nullptr;
+    if (!spawns)
+        return 0;
+
+    uint32 highest = 0;
+    for (uint32 i = 0; i < EXPLORE_OBJECTIVE_IDX; ++i)
+    {
+        uint32 const level = spawns->fightLevels[teamId][i];
+        if (level <= highest || (spawns->pointGoals & (1u << i)))
+            continue;
+
+        bool done = false;
+        if (progress)
+            done = i < QUEST_OBJECTIVES_COUNT
+                       ? progress->CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i]
+                       : progress->ItemCount[i - QUEST_OBJECTIVES_COUNT] >=
+                             quest->RequiredItemCount[i - QUEST_OBJECTIVES_COUNT];
+        if (!done)
+            highest = level;
+    }
+    return highest;
 }
 
 uint32 DCQuestSpawnIndex::GetGatheringSkill(uint32 itemId)

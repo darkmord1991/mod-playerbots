@@ -63,6 +63,13 @@ uint32 GetQuestPhaseMask(Player const* bot);
 std::vector<WorldPosition> GetEnderPositions(uint32 questId, uint32 mapId, uint32 phaseMask);
 std::vector<WorldPosition> GetObjectivePositions(uint32 questId, uint32 mapId, uint32 objectiveIdx, uint32 phaseMask);
 
+// The level a player of the team has to cope with on the map to do the open kill and item objectives of the quest: for
+// each objective the lowest level among the creatures there that count for it or drop its item, of these the highest.
+// Objectives something there gives without a fight are left out (an object, someone to talk to, a map point). The
+// copies of stock zones need this: a quest there asks for the stock creature, a copy fifty levels above it gives the
+// credit. 0 when nothing has to be fought or the map is not indexed. `progress` nullptr: all objectives count as open.
+uint32 GetFightLevel(Quest const* quest, uint32 mapId, TeamId teamId, QuestStatusData const* progress);
+
 // The spawn of one of the quest's turn-ins on the map nearest to (x, y), when one stands within `radius` yards of
 // it (2D); nullptr otherwise. Unlike the rest of the index this covers every map: the ground height at a turn-in
 // point is the top surface, and a turn-in in a cave, a cellar or a building under a hill stands far below it.

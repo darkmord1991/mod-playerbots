@@ -3612,10 +3612,13 @@ void TravelMgr::PrepareQuestGiverTeleportIndex()
             uint32 lo = quest->GetMinLevel() > 0 ? quest->GetMinLevel() : 1;
             int32 hi = (qLevel > 0) ? (qLevel + window) : (int32)maxLevel;
             // Not below the level the bot needs for what the quest has it kill.
-            int32 const allianceLo =
-                int32(NewRpgHelpers::GetHighestKillTargetLevel(quest, allianceFaction, nullptr)) - window;
-            int32 const hordeLo =
-                int32(NewRpgHelpers::GetHighestKillTargetLevel(quest, hordeFaction, nullptr)) - window;
+            auto const levelToFight = [quest, mapId = creData.mapid](FactionTemplateEntry const* faction, TeamId team)
+            {
+                return int32(std::max(NewRpgHelpers::GetHighestKillTargetLevel(quest, faction, nullptr),
+                                      DCQuestSpawnIndex::GetFightLevel(quest, mapId, team, nullptr)));
+            };
+            int32 const allianceLo = levelToFight(allianceFaction, TEAM_ALLIANCE) - window;
+            int32 const hordeLo = levelToFight(hordeFaction, TEAM_HORDE) - window;
             for (uint32 level = lo; level <= maxLevel && (int32)level <= hi; ++level)
             {
                 if (forAlliance && int32(level) >= allianceLo)
