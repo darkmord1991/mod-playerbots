@@ -93,7 +93,6 @@ constexpr uint32 SPELL_TITAN_GRIP = 49152;
 constexpr uint32 SPELL_DK_FROST_PRESENCE = 48263;
 constexpr uint32 SPELL_GRAVITY_LAPSE_TK = 39432;
 constexpr uint32 SPELL_GRAVITY_LAPSE_MGT = 44226;
-constexpr uint32 VEHICLE_FLAG_FIXED_POSITION = 0x00200000;
 // The lift code calls FocusOnLift at each step. The hold also covers the 10 s travel between the stops.
 constexpr uint32 LIFT_FOCUS_HOLD_MS = 15 * IN_MILLISECONDS;
 
@@ -340,8 +339,9 @@ PlayerbotAI::PlayerbotAI()
 
     for (uint8 i = 0; i < MAX_ACTIVITY_TYPE; i++)
     {
-        allowActiveCheckTimer[i] = 0;
-        allowActive[i] = false;
+        AllowActiveCached[i] = false;
+        AllowActiveCheckStarted[i] = false;
+        AllowActiveCheckTimer[i] = 0;
     }
 }
 
@@ -359,8 +359,9 @@ PlayerbotAI::PlayerbotAI(Player* bot)
 
     for (uint8 i = 0; i < MAX_ACTIVITY_TYPE; i++)
     {
-        allowActiveCheckTimer[i] = 0;
-        allowActive[i] = false;
+        AllowActiveCached[i] = false;
+        AllowActiveCheckStarted[i] = false;
+        AllowActiveCheckTimer[i] = 0;
     }
 
     accountId = bot->GetSession()->GetAccountId();
@@ -1463,7 +1464,7 @@ void PlayerbotAI::HandleCommand(uint32 type, std::string const text, Player* fro
         (filtered.size() > 3 && filtered.substr(0, 3) == "do "))
     {
         std::string const action = filtered.substr(filtered.find(" ") + 1);
-        DoSpecificAction(action);
+        DoSpecificAction(action, Event("do", "", fromPlayer));
     }
     else if (type != CHAT_MSG_WHISPER && filtered.size() > 6 && filtered.substr(0, 6) == "queue ")
     {
@@ -5980,22 +5981,29 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
 bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
 {
     const int activityIndex = static_cast<int>(activityType);
+    constexpr uint32 ACTIVITY_CACHE_BASE_MS = 4500;
+    constexpr uint32 ACTIVITY_CACHE_OFFSET_MS = 500;
     // The bot's update time (one clock read per update): this is asked many times per update, for a 4.5 s cache.
     uint32 const now = BotUpdateClock::NowMs();
 
-    if (!allowActiveCheckTimer[activityIndex])
-        allowActiveCheckTimer[activityIndex] = now;
+    if (!AllowActiveCheckStarted[activityIndex])
+    {
+        bool const allowed = AllowActive(activityType);
+        AllowActiveCached[activityIndex] = allowed;
+        AllowActiveCheckTimer[activityIndex] = now;
+        AllowActiveCheckStarted[activityIndex] = true;
+        return allowed;
+    }
 
     // 4500ms base + 0–499ms per-bot offset = 4500–4999ms, capping at just under 5 seconds
-    uint32 offset = bot->GetGUID().GetCounter() % 500;
+    uint32 offset = bot->GetGUID().GetCounter() % ACTIVITY_CACHE_OFFSET_MS;
 
-    // getMSTimeDiff stays correct when the ms clock wraps after 49.7 days.
-    if (!checkNow && getMSTimeDiff(allowActiveCheckTimer[activityIndex], now) < 4500 + offset)
-        return allowActive[activityIndex];
+    if (!checkNow && now - AllowActiveCheckTimer[activityIndex] < ACTIVITY_CACHE_BASE_MS + offset)
+        return AllowActiveCached[activityIndex];
 
     const bool allowed = AllowActive(activityType);
-    allowActive[activityIndex] = allowed;
-    allowActiveCheckTimer[activityIndex] = now;
+    AllowActiveCached[activityIndex] = allowed;
+    AllowActiveCheckTimer[activityIndex] = now;
 
     return allowed;
 }
@@ -6005,7 +6013,7 @@ void PlayerbotAI::FocusOnLift()
     // A new focus applies at once, not after the 4.5 s cache of AllowActivity.
     if (!HasLiftFocus())
     {
-        for (bool& allowed : allowActive)
+        for (bool& allowed : AllowActiveCached)
             allowed = true;
 
         _forcedActive = true;

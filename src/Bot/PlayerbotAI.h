@@ -608,7 +608,7 @@ public:
     bool HasPlayerNearby(float range = sPlayerbotAIConfig.ReactDistance);
     bool AllowActive(ActivityType activityType);
     bool AllowActivity(ActivityType activityType = ALL_ACTIVITY, bool checkNow = false);
-    bool IsActivityAllowedCached() const { return allowActive[ALL_ACTIVITY]; }
+    bool IsActivityAllowedCached() const { return AllowActiveCached[ALL_ACTIVITY]; }
     // The last AllowActive(ALL_ACTIVITY) kept the bot active for a reason of its own (real player near, group, queue,
     // instance), not only by the BotActiveAlone rotation (Playerbots.DCPerf.SlowIdleTriggers).
     bool IsForcedActive() const { return _forcedActive; }
@@ -751,8 +751,9 @@ protected:
     std::map<std::string, time_t> whispers;
     std::pair<ChatMsg, time_t> currentChat;
     static std::set<std::string> unsecuredCommands;
-    bool allowActive[MAX_ACTIVITY_TYPE];
-    uint32 allowActiveCheckTimer[MAX_ACTIVITY_TYPE];  // BotUpdateClock ms; compared wrap-safe.
+    bool AllowActiveCached[MAX_ACTIVITY_TYPE];
+    bool AllowActiveCheckStarted[MAX_ACTIVITY_TYPE];
+    uint32 AllowActiveCheckTimer[MAX_ACTIVITY_TYPE];  // BotUpdateClock ms
     bool _forcedActive = true;
     uint32 _liftFocusMs = 0;  // The time of the last FocusOnLift (BotUpdateClock), 0: no focus.
     ReactionEngine* reactionEngine = nullptr;

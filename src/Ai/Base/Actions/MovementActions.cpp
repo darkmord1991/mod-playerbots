@@ -28,6 +28,7 @@
 #include "EncounterHelpers.h"
 #include "Event.h"
 #include "FleeManager.h"
+#include "G3D/Vector3.h"
 #include "GameObject.h"
 #include "GameObjectModel.h"
 #include "LastMovementValue.h"
@@ -59,7 +60,12 @@
 #include "Unit.h"
 #include "Vehicle.h"
 #include "WaypointMovementGenerator.h"
-#include "G3D/Vector3.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iomanip>
+#include <sstream>
+#include <string>
 
 namespace
 {
@@ -946,7 +952,7 @@ bool MovementAction::IsDuplicateMove(float x, float y, float z)
     LastMovement& lastMove = *context->GetValue<LastMovement&>("last movement");
 
     // A duplicate is a request for the same destination in the MaxWaitForMove period.
-    if (getMSTimeDiff(lastMove.msTime, getMSTime()) > sPlayerbotAIConfig.MaxWaitForMove ||
+    if (getMSTime() - lastMove.msTime > sPlayerbotAIConfig.MaxWaitForMove ||
         lastMove.lastMoveShort.GetExactDist(x, y, z) > 0.01f)
         return false;
 
@@ -1835,7 +1841,7 @@ bool FleeWithPetAction::Execute(Event /*event*/)
 
 bool AvoidAoeAction::isUseful()
 {
-    if (getMSTimeDiff(lastMoveTimer, getMSTime()) < uint32(moveInterval))
+    if (HasLastMove && std::chrono::steady_clock::now() - LastMoveTime < std::chrono::milliseconds(MoveInterval))
         return false;
 
     GuidVector traps = AI_VALUE(GuidVector, "nearest trap with damage");
@@ -1862,6 +1868,8 @@ bool AvoidAoeAction::Execute(Event /*event*/)
 namespace
 {
 constexpr float AREA_EXIT_MARGIN = 1.5f;
+constexpr uint32 FLEE_INFO_RETENTION_MS = 5000;
+constexpr size_t FLEE_INFO_MAX_SIZE = 10;
 // Measured from the centre's angle to the bot, so each spot is a longer walk than the one before.
 constexpr float AREA_EXIT_ANGLES[] = {0.0f,           float(M_PI) / 4,     -float(M_PI) / 4,     float(M_PI) / 2,
                                       -float(M_PI) / 2, float(M_PI) * 3 / 4, -float(M_PI) * 3 / 4, float(M_PI)};
@@ -1869,7 +1877,8 @@ constexpr float AREA_EXIT_ANGLES[] = {0.0f,           float(M_PI) / 4,     -floa
 void PruneFleeInfo(std::list<FleeInfo>& infoList)
 {
     uint32 const curTS = getMSTime();
-    while (!infoList.empty() && (infoList.size() > 10 || getMSTimeDiff(infoList.front().timestamp, curTS) > 5000))
+    while (!infoList.empty() &&
+           (infoList.size() > FLEE_INFO_MAX_SIZE || curTS - infoList.front().timestamp > FLEE_INFO_RETENTION_MS))
         infoList.pop_front();
 }
 }  // namespace
@@ -1920,7 +1929,8 @@ bool AvoidAoeAction::AvoidAuraWithDynamicObj()
         if (sPlayerbotAIConfig.TellWhenAvoidAoe && lastTellTimer < time(NULL) - 10)
         {
             lastTellTimer = time(NULL);
-            lastMoveTimer = getMSTime();
+            LastMoveTime = std::chrono::steady_clock::now();
+            HasLastMove = true;
             std::ostringstream out;
             out << "I'm avoiding " << name.str() << " (" << spellInfo->Id << ")" << " Radius " << radius << " - [Aura]";
             bot->Say(out.str(), LANG_UNIVERSAL);
@@ -1988,7 +1998,8 @@ bool AvoidAoeAction::AvoidGameObjectWithDamage()
             if (sPlayerbotAIConfig.TellWhenAvoidAoe && lastTellTimer < time(NULL) - 10)
             {
                 lastTellTimer = time(NULL);
-                lastMoveTimer = getMSTime();
+                LastMoveTime = std::chrono::steady_clock::now();
+                HasLastMove = true;
                 std::ostringstream out;
                 out << "I'm avoiding " << name.str() << " (" << spellInfo->Id << ")" << " Radius " << radius
                     << " - [Trap]";
@@ -2055,7 +2066,8 @@ bool AvoidAoeAction::AvoidUnitWithDamageAura()
                             if (sPlayerbotAIConfig.TellWhenAvoidAoe && lastTellTimer < time(NULL) - 10)
                             {
                                 lastTellTimer = time(NULL);
-                                lastMoveTimer = getMSTime();
+                                LastMoveTime = std::chrono::steady_clock::now();
+                                HasLastMove = true;
                                 std::ostringstream out;
                                 out << "I'm avoiding " << name.str() << " (" << triggerSpellInfo->Id << ")"
                                     << " Radius " << radius << " - [Unit Trigger]";
@@ -2216,7 +2228,7 @@ bool MovementAction::FleePosition(Position pos, float radius, uint32 minInterval
 {
     std::list<FleeInfo>& infoList = AI_VALUE(std::list<FleeInfo>&, "recently flee info");
 
-    if (!infoList.empty() && getMSTimeDiff(infoList.back().timestamp, getMSTime()) < minInterval)
+    if (!infoList.empty() && getMSTime() - infoList.back().timestamp < minInterval)
         return false;
 
     Position bestPos;
@@ -2247,7 +2259,7 @@ bool MovementAction::StepOutOfArea(Position const& centre, float radius, std::ve
     // FleePosition steps at most 5 yd from the bot and never checks the spot against the area, so from
     // near the centre it often ends inside.
     std::list<FleeInfo>& infoList = AI_VALUE(std::list<FleeInfo>&, "recently flee info");
-    if (!infoList.empty() && getMSTimeDiff(infoList.back().timestamp, getMSTime()) < minInterval)
+    if (!infoList.empty() && getMSTime() - infoList.back().timestamp < minInterval)
         return false;
 
     float const exitDistance = radius + AREA_EXIT_MARGIN;
@@ -2338,7 +2350,7 @@ bool MovementAction::CheckLastFlee(float curAngle, std::list<FleeInfo>& infoList
     for (FleeInfo& info : infoList)
     {
         // more than 5 sec
-        if (getMSTimeDiff(info.timestamp, curTS) > 5000)
+        if (curTS - info.timestamp > FLEE_INFO_RETENTION_MS)
         {
             continue;
         }
@@ -2354,7 +2366,7 @@ bool MovementAction::CheckLastFlee(float curAngle, std::list<FleeInfo>& infoList
 
 bool CombatFormationMoveAction::isUseful()
 {
-    if (getMSTimeDiff(lastMoveTimer, getMSTime()) < uint32(moveInterval))
+    if (HasLastMove && std::chrono::steady_clock::now() - LastMoveTime < std::chrono::milliseconds(MoveInterval))
         return false;
 
     if (bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr)
@@ -2374,7 +2386,8 @@ bool CombatFormationMoveAction::Execute(Event /*event*/)
     {
         if (FleePosition(playerToLeave->GetPosition(), dis))
         {
-            lastMoveTimer = getMSTime();
+            LastMoveTime = std::chrono::steady_clock::now();
+            HasLastMove = true;
         }
     }
     return false;
