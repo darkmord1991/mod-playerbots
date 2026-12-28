@@ -1503,8 +1503,16 @@ namespace
 
             if (!status.paused && !status.stallReason.empty())
             {
-                run.stalledMs += elapsedMs;
-                if (owner && run.stalledMs >= cfg.clearStallGraceSeconds * IN_MILLISECONDS)
+                // The reason stays set until the tank walks again. A group that fights or raises its dead has not
+                // had the time to try the way once more.
+                bool const busy = run.standstillMs < FIGHT_AS_PROGRESS_MS
+                    && (anyoneFighting || std::any_of(bots.begin(), bots.end(),
+                        [](Player const* bot) { return !bot->IsAlive(); }));
+
+                if (!busy)
+                    run.stalledMs += elapsedMs;
+
+                if (owner && !busy && run.stalledMs >= cfg.clearStallGraceSeconds * IN_MILLISECONDS)
                 {
                     run.stalledMs = 0;
                     if (run.skips >= GetMaxSkips(run, cfg))
