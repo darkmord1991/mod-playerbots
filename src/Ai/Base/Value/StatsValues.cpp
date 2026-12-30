@@ -54,16 +54,9 @@ bool PetIsDeadValue::Calculate()
 
     if (!bot->GetPet())
     {
-        // Whether the bot owns a pet at all. This used to SELECT from character_pet on the map thread
-        // on every trigger check, and a database outage left that thread in the reconnect loop until the
-        // freeze detector killed the server. The stable holds the same rows, loaded at login and kept
-        // current by the core as pets are summoned, stabled or abandoned.
-        PetStable const* stable = bot->GetPetStable();
-        if (!stable)
-            return false;
-
         // DarkChaos: a pet in the stable is not a dead pet, Revive Pet can not bring it back.
-        return stable->CurrentPet || !stable->UnslottedPets.empty();
+        PetStable const* stable = bot->GetPetStable();
+        return stable && (stable->CurrentPet || !stable->UnslottedPets.empty());
     }
 
     if (bot->GetPetGUID() && !bot->GetPet())

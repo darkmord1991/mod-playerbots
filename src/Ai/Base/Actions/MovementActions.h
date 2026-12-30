@@ -197,9 +197,14 @@ protected:
     bool Flee(Unit* target);
     void ClearIdleState();
     void UpdateMovementState();
-    // keepLevel: in a dungeon, no step over a ledge or down to the floor below; false if no other direction is left.
+    enum class RetreatPolicy
+    {
+        Default,
+        RejectDrops
+    };
+
     bool MoveAway(Unit* target, float distance = sPlayerbotAIConfig.FleeDistance, bool backwards = false,
-                  bool keepLevel = false);
+                  RetreatPolicy policy = RetreatPolicy::Default);
     bool MoveFromGroup(float distance);
     bool Move(float angle, float distance);
     bool GetRandomPointInCone(Position const& origin, float orientation, float halfArc, float minDistance,
@@ -350,6 +355,8 @@ protected:
     Player* NearestGroupMember(float dis = sPlayerbotAIConfig.SightDistance);
     float AverageGroupAngle(Unit* from, bool ranged = false, bool self = false);
     Position GetNearestPosition(std::vector<Position> const& positions);
+    float GetTurnDistance(Unit* target);
+    bool MoveRoundTarget(Unit* target, float angle1, float angle2);
     bool HasLastMove = false;
     std::chrono::steady_clock::time_point LastMoveTime;
     uint32 MoveInterval;

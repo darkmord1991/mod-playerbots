@@ -10,7 +10,7 @@
 void WorldPacketTrigger::ExternalEvent(WorldPacket& revData, Player* eventOwner)
 {
     packet = revData;
-    ownerGuid = eventOwner ? eventOwner->GetGUID() : ObjectGuid::Empty;
+    _ownerGuid = eventOwner ? eventOwner->GetGUID() : ObjectGuid::Empty;
     externalEventPending = true;
 }
 
@@ -19,7 +19,7 @@ Event WorldPacketTrigger::Check()
     if (!externalEventPending)
         return Event();
 
-    return Event(getName(), packet, ownerGuid);
+    return Event(getName(), packet, _ownerGuid);
 }
 
 void WorldPacketTrigger::Reset() { externalEventPending = false; }

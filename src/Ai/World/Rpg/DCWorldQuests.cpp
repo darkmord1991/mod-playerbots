@@ -20,6 +20,7 @@
 #include "Timer.h"
 #include "Unit.h"
 #include "World.h"
+#include "WorldConfig.h"
 
 namespace
 {

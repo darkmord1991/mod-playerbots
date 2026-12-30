@@ -26,7 +26,7 @@ public:
 
 private:
     std::string param;
-    ObjectGuid ownerGuid;
+    ObjectGuid _ownerGuid;
 };
 
 #endif

@@ -199,7 +199,7 @@ bool UseItemAction::UseItem(Item* item, ObjectGuid goGuid, Item* itemTarget, Uni
     if (bot->CanUseItem(item) != EQUIP_ERR_OK)
         return false;
 
-    // Without the autorepeat slot: Auto Shot and the Shoot of a wand stay in it between two shots.
+    // Skip the autorepeat slot: Auto Shot and wand Shoot stay in it between shots.
     if (bot->IsNonMeleeSpellCast(false, false, true))
         return false;
 

@@ -15,6 +15,7 @@
 #include "SharedDefines.h"
 #include "StringFormat.h"
 #include "World.h"
+#include "WorldConfig.h"
 
 #include <algorithm>
 #include <map>

@@ -13,6 +13,7 @@
 #include "PlayerbotAIConfig.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
+#include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Unit.h"
 #include "Value.h"

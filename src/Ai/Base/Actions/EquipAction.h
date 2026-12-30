@@ -51,4 +51,12 @@ public:
     bool Execute(Event event) override;
 };
 
+class LoadAmmoAction : public Action
+{
+public:
+    LoadAmmoAction(PlayerbotAI* botAI) : Action(botAI, "load ammo") {}
+
+    bool Execute(Event event) override;
+};
+
 #endif

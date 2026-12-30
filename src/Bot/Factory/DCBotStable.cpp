@@ -15,6 +15,7 @@
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
 #include "World.h"
+#include "WorldConfig.h"
 #include <algorithm>
 #include <map>
 #include <unordered_set>

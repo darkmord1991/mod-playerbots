@@ -153,8 +153,7 @@ protected:
     /* FOR QUEST GIVER */
     // Time on one giver, walking and interacting, after which it is skipped until the next IDLE.
     const uint32 questGiverGiveUpTime = 60 * IN_MILLISECONDS;
-    // A longer pause (combat, eating) starts the timer over.
-    const uint32 questGiverRetryGap = 5 * IN_MILLISECONDS;
+    const uint32 questGiverRetryGap = 30 * IN_MILLISECONDS;
     // DarkChaos: a log that stayed full after a clean-up is not walked again sooner than this.
     const uint32 questLogOrganizeGap = 30 * IN_MILLISECONDS;
     // How far (2D) a bot without a quest to work on walks to a giver, as far as to a camp.

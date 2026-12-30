@@ -8,6 +8,7 @@
 #define PLAYERBOTS_GENERICWARLOCKNONCOMBATSTRATEGY_H
 
 #include "NonCombatStrategy.h"
+#include "RitualOfSoulsStrategy.h"
 
 class PlayerbotAI;
 
@@ -19,6 +20,14 @@ public:
     std::string const getName() override { return "nc"; }
     void InitTriggers(std::vector<TriggerNode*>& triggers) override;
     void InitMultipliers(std::vector<Multiplier*>& multipliers) override;  // DarkChaos
+};
+
+// Replaces the base "ritualofsouls" strategy for warlocks and also casts the ritual.
+class WarlockRitualOfSoulsStrategy : public RitualOfSoulsStrategy
+{
+public:
+    WarlockRitualOfSoulsStrategy(PlayerbotAI* botAI) : RitualOfSoulsStrategy(botAI) {}
+    void InitTriggers(std::vector<TriggerNode*>& triggers) override;
 };
 
 class SummonImpStrategy : public NonCombatStrategy

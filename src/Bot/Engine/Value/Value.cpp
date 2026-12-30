@@ -182,6 +182,20 @@ void UnitCalculatedValue::Set(Unit* val)
     _guid = val ? val->GetGUID() : ObjectGuid::Empty;
 }
 
+Unit* UnitCalculatedValue::LazyGet()
+{
+    if (!lastCheckTime)
+        return Get();
+
+    return value = FindValueUnit(botAI, _guid);
+}
+
+Unit*& UnitCalculatedValue::RefGet()
+{
+    Get();
+    return value;
+}
+
 Unit* UnitManualSetValue::Get()
 {
     value = FindValueUnit(botAI, _guid);

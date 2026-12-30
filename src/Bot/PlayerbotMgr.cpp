@@ -714,7 +714,7 @@ void PlayerbotHolder::OnBotLogin(Player* const bot)
     }
 
     bot->SaveToDB(false, false);
-    bool addClassBot = sRandomPlayerbotMgr.IsAccountType(accountId, 2);
+    bool addClassBot = sRandomPlayerbotMgr.IsAddClassAccount(accountId);
     if (addClassBot && master && abs((int)master->GetLevel() - (int)bot->GetLevel()) > 3)
     {
         // PlayerbotFactory factory(bot, master->GetLevel());
@@ -1956,6 +1956,17 @@ void PlayerbotsMgr::RemovePlayerBotData(ObjectGuid const& guid, bool is_AI)
         {
             _playerbotsMgrMap.erase(itr);
         }
+    }
+}
+
+// A bot keeps its master as a Player*, and only the bots of sRandomPlayerbotMgr drop it when that player logs out.
+void PlayerbotsMgr::ForgetMaster(Player const* master)
+{
+    for (auto const& [guid, data] : _playerbotsAIMap)
+    {
+        PlayerbotAI* botAI = data->IsBotAI() ? dynamic_cast<PlayerbotAI*>(data) : nullptr;
+        if (botAI && botAI->GetMaster() == master)
+            botAI->SetMaster(nullptr);
     }
 }
 

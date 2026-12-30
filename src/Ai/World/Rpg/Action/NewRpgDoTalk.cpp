@@ -19,7 +19,7 @@
 #include "DCQuestTalk.h"
 #include "GossipDef.h"
 #include "Item.h"
-#include "NewRpgAction.h"
+#include "NewRpgDoQuest.h"
 #include "NewRpgInfo.h"
 #include "ObjectMgr.h"
 #include "Player.h"

@@ -336,6 +336,9 @@ public:
 
     std::string const Format() override;
     Unit* Get() override;
+    // A cached unit can be deleted before the cache expires (a bot that leaves is deleted at once).
+    Unit* LazyGet() override;
+    Unit*& RefGet() override;
     void Set(Unit* val) override;
 
 private:

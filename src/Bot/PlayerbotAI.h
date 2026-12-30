@@ -26,6 +26,7 @@
 #include "Util.h"
 #include "WorldPacket.h"
 #include <atomic>
+#include <bitset>
 #include <mutex>
 #include <stack>
 #include <unordered_map>
@@ -374,6 +375,7 @@ public:
 
 private:
     std::map<uint16, std::string> handlers;
+    std::bitset<NUM_MSG_TYPES> _handledOpcodes;
     // Packets also arrive from other threads (dungeon finder update, players on other maps). Ported from SquidBots
     // (Zyth45/mod-playerbots d82e32be).
     std::mutex _queueLock;
@@ -540,7 +542,6 @@ public:
     bool PlayEmote(uint32 emote);
     void Ping(float x, float y);
     Item* FindPoison() const;
-    Item* FindAmmo() const;
     Item* FindBandage() const;
     Item* FindOpenableItem() const;
     Item* FindOpenJunkItem() const;
@@ -576,7 +577,7 @@ public:
                   int checkStack = -1);
     bool CastSpell(uint32 spellId, Unit* target, Item* itemTarget = nullptr);
     bool CastSpell(uint32 spellId, float x, float y, float z, Item* itemTarget = nullptr);
-    bool canDispel(SpellInfo const* spellInfo, uint32 dispelType);
+    bool canDispel(SpellInfo const* spellInfo);
 
     bool CanCastVehicleSpell(uint32 spellid, Unit* target);
     bool CastVehicleSpell(uint32 spellId, Unit* target);

@@ -6,6 +6,7 @@
 
 #include "EnemyPlayerValue.h"
 #include "AttackersValue.h"
+#include "Battleground.h"
 #include "CellImpl.h"
 #include "CombatManager.h"
 #include "DCHinterlandTactics.h"  // DarkChaos

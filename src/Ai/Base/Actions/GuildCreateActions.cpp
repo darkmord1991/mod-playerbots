@@ -5,16 +5,26 @@
  */
 
 #include "GuildCreateActions.h"
+
+#include <string>
+#include <unordered_set>
+
 #include "ArenaTeam.h"
 #include "BudgetValues.h"
 #include "Event.h"
 #include "GuildMgr.h"
+#include "GuildValues.h"
 #include "PlayerbotOperations.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
 #include "RandomPlayerbotFactory.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
+
+namespace
+{
+constexpr uint32 ITEM_GUILD_CHARTER = 5863;
+}
 
 bool BuyPetitionAction::Execute(Event /*event*/)
 {
@@ -78,7 +88,7 @@ bool BuyPetitionAction::canBuyPetition(Player* bot)
     PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
     AiObjectContext* context = botAI->GetAiObjectContext();
 
-    if (AI_VALUE2(uint32, "item count", "Hitem:5863:"))
+    if (AI_VALUE2(uint32, "item count", "Hitem:" + std::to_string(ITEM_GUILD_CHARTER) + ":"))
         return false;
 
     if (botAI->GetGuilderType() == GuilderType::SOLO)
@@ -100,7 +110,8 @@ bool BuyPetitionAction::canBuyPetition(Player* bot)
 
 bool PetitionOfferAction::Execute(Event event)
 {
-    std::vector<Item*> petitions = AI_VALUE2(std::vector<Item*>, "inventory items", chat->FormatQItem(5863));
+    std::vector<Item*> petitions =
+        AI_VALUE2(std::vector<Item*>, "inventory items", chat->FormatQItem(ITEM_GUILD_CHARTER));
 
     if (petitions.empty())
         return false;
@@ -133,28 +144,7 @@ bool PetitionOfferAction::Execute(Event event)
     data << petitions.front()->GetGUID();
     data << guid;
 
-    // The core writes a signature by petition_id and leaves petition_sign.petitionguid at 0 (characters update
-    // 2026_07_18_00): the charter item's guid reaches its signatures through petition.petitionguid, which the core
-    // still writes. Read by petitionguid alone, a bot saw no signature ever, offered its charter again to players who
-    // had signed it and never turned it in (ported from Zyth45/mod-playerbots 2f98fc81)
-    QueryResult result = CharacterDatabase.Query(
-        "SELECT ps.playerguid FROM petition_sign ps JOIN petition p ON p.petition_id = ps.petition_id "
-        "WHERE ps.player_account = {} AND p.petitionguid = {}",
-        player->GetSession()->GetAccountId(), petitions.front()->GetGUID().GetCounter());
-    if (result)
-    {
-        return false;
-    }
-
     bot->GetSession()->QueuePacket(new WorldPacket(data));
-
-    result = CharacterDatabase.Query(
-        "SELECT ps.playerguid FROM petition_sign ps JOIN petition p ON p.petition_id = ps.petition_id "
-        "WHERE p.petitionguid = {}",
-        petitions.front()->GetGUID().GetCounter());
-    uint8 signs = result ? (uint8)result->GetRowCount() : 0;
-
-    context->GetValue<uint8>("petition signs")->Set(signs);
 
     return true;
 }
@@ -163,8 +153,17 @@ bool PetitionOfferAction::isUseful() { return !bot->GetGuildId(); }
 
 bool PetitionOfferNearbyAction::Execute(Event /*event*/)
 {
-    uint32 found = 0;
+    std::vector<Item*> petitions =
+        AI_VALUE2(std::vector<Item*>, "inventory items", chat->FormatQItem(ITEM_GUILD_CHARTER));
+    if (petitions.empty())
+        return false;
 
+    // Bots share accounts, so check bot signers by character and real players by account.
+    ObjectGuid petitionGuid = petitions.front()->GetGUID();
+    std::unordered_set<uint32> signedAccounts = PetitionSnapshot::Instance().GetSignatureAccounts(petitionGuid);
+    std::unordered_set<ObjectGuid> signedCharacters = PetitionSnapshot::Instance().GetSignatureCharacters(petitionGuid);
+
+    uint32 found = 0;
     GuidVector nearGuids = botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest friendly players")->Get();
     for (auto& i : nearGuids)
     {
@@ -179,20 +178,29 @@ bool PetitionOfferNearbyAction::Execute(Event /*event*/)
         if (player->GetGuildIdInvited())
             continue;
 
+        if (!player->GetSession())
+            continue;
+
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
 
         if (botAI)
         {
+            if (signedCharacters.count(player->GetGUID()))
+                continue;
+
             /*
             if (botAI->GetGrouperType() == SOLO && !botAI->HasGameClientMaster())   // Do not invite solo players.
                 continue;
 
             */
-            if (IsRealPlayer(botAI->GetMaster()))   // Do not invite bots that belong to an active player.
+            if (IsRealPlayer(botAI->GetMaster()))  // Do not invite bots that belong to an active player.
                 continue;
         }
         else
         {
+            if (signedAccounts.count(player->GetSession()->GetAccountId()))
+                continue;
+
             if (!sPlayerbotAIConfig.RandomBotGroupNearby)
                 return false;
         }
@@ -214,14 +222,15 @@ bool PetitionOfferNearbyAction::Execute(Event /*event*/)
 
 bool PetitionOfferNearbyAction::isUseful()
 {
-    return !bot->GetGuildId() && AI_VALUE2(uint32, "item count", chat->FormatQItem(5863)) &&
+    return !bot->GetGuildId() && AI_VALUE2(uint32, "item count", chat->FormatQItem(ITEM_GUILD_CHARTER)) &&
            AI_VALUE(uint8, "petition signs") < sWorld->getIntConfig(CONFIG_MIN_PETITION_SIGNS);
 }
 
 bool PetitionTurnInAction::Execute(Event /*event*/)
 {
     GuidVector vendors = botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest npcs")->Get();
-    std::vector<Item*> petitions = AI_VALUE2(std::vector<Item*>, "inventory items", chat->FormatQItem(5863));
+    std::vector<Item*> petitions =
+        AI_VALUE2(std::vector<Item*>, "inventory items", chat->FormatQItem(ITEM_GUILD_CHARTER));
 
     if (petitions.empty())
         return false;
@@ -277,7 +286,7 @@ bool PetitionTurnInAction::isUseful()
             inCity = true;
     }
 
-    return inCity && !bot->GetGuildId() && AI_VALUE2(uint32, "item count", chat->FormatQItem(5863)) &&
+    return inCity && !bot->GetGuildId() && AI_VALUE2(uint32, "item count", chat->FormatQItem(ITEM_GUILD_CHARTER)) &&
            AI_VALUE(uint8, "petition signs") >= sWorld->getIntConfig(CONFIG_MIN_PETITION_SIGNS) &&
            !context->GetValue<TravelTarget*>("travel target")->Get()->isTraveling();
 }

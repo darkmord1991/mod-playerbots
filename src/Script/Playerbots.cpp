@@ -22,6 +22,7 @@
 #include "GatherNodeMgr.h"
 #include "GlobalScript.h"
 #include "GuildTaskMgr.h"
+#include "GuildValues.h"
 #include "LootAction.h"
 #include "LootObjectStack.h"
 #include "PlayerScript.h"
@@ -310,6 +311,7 @@ public:
     PlayerbotsPlayerScript() : PlayerScript("PlayerbotsPlayerScript", {
         PLAYERHOOK_ON_LOGIN,
         PLAYERHOOK_ON_BEFORE_LOGOUT,
+        PLAYERHOOK_CAN_MARK_ACCOUNT_OFFLINE,
         PLAYERHOOK_ON_AFTER_UPDATE,
         PLAYERHOOK_ON_CREATURE_KILL_CREDIT,
         PLAYERHOOK_ON_BEFORE_PETITION_SIGN,
@@ -365,6 +367,18 @@ public:
         }
 
         sRandomPlayerbotMgr.OnPlayerLogout(player);
+
+        if (player->GetSession()->IsHeadless())
+            _headlessLoggingOut = player->GetGUID();
+    }
+
+    bool OnPlayerCanMarkAccountOffline(ObjectGuid guid, uint32 /*accountId*/) override
+    {
+        if (guid != _headlessLoggingOut)
+            return true;
+
+        _headlessLoggingOut.Clear();
+        return false;
     }
 
     void OnPlayerCreatureKillCredit(Player* player, Creature* killed) override
@@ -608,6 +622,9 @@ public:
         // otherwise apply bot XP multiplier.
         amount = static_cast<uint32>(std::round(static_cast<float>(amount) * sPlayerbotAIConfig.RandomBotXPRate));
     }
+
+private:
+    static inline thread_local ObjectGuid _headlessLoggingOut;
 };
 
 class PlayerbotsMiscScript : public MiscScript
@@ -623,6 +640,8 @@ public:
         // because LoadFromDB and Create set it right after Object::_Create.
         if (!player || player->GetName().empty())
             return;
+
+        PlayerbotsMgr::instance().ForgetMaster(player);
 
         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
 
@@ -779,6 +798,7 @@ public:
         PlayerbotHolder::UpdatePendingLogins();  // Headless sessions whose login holder is in flight
         sRandomPlayerbotMgr.UpdateSessions();  // Per-bot packet queues, world thread only
         PlayerbotWorldThreadProcessor::instance().Update(diff);
+        PetitionSnapshot::Instance().Refresh();
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
         sRandomPlayerbotMgr.ReleaseOrphanGroups();  // World thread only, every 10 s
         sRandomPlayerbotMgr.ReleaseItemValues(diff);  // World thread only: no map thread runs now

@@ -30,7 +30,7 @@ public:
 
 private:
     WorldPacket packet;
-    ObjectGuid ownerGuid;
+    ObjectGuid _ownerGuid;
 };
 
 #endif

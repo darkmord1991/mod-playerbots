@@ -533,8 +533,7 @@ bool UseTrinketAction::Execute(Event /*event*/)
 
 bool UseTrinketAction::UseTrinket(Item* item)
 {
-    // Without the autorepeat slot: Auto Shot and the Shoot of a wand stay in it between two shots. Ported from
-    // SquidBots (Zyth45/mod-playerbots 64886324), idea by ArkosLUL (mod-playerbots/mod-playerbots #3175).
+    // Skip the autorepeat slot: Auto Shot and wand Shoot stay in it between shots.
     if (bot->CanUseItem(item) != EQUIP_ERR_OK || bot->IsNonMeleeSpellCast(true, false, true))
         return false;
 
