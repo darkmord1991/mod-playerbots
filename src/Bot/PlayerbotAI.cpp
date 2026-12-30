@@ -270,6 +270,26 @@ namespace
         { SMSG_QUEST_CONFIRM_ACCEPT, "confirm quest" },
     };
 
+    // The packets of the lists above that name a creature, an object or a player next to the bot
+    constexpr uint16 MapOpcodes[] = {
+        CMSG_GAMEOBJ_USE,
+        CMSG_GOSSIP_HELLO,
+        CMSG_QUESTGIVER_HELLO,
+        CMSG_ACTIVATETAXI,
+        CMSG_ACTIVATETAXIEXPRESS,
+        CMSG_CAST_SPELL,
+        CMSG_QUESTGIVER_COMPLETE_QUEST,
+        CMSG_QUESTGIVER_ACCEPT_QUEST,
+        SMSG_QUESTGIVER_OFFER_REWARD,
+        SMSG_PETITION_SHOW_SIGNATURES,
+        SMSG_RESURRECT_REQUEST,
+        SMSG_TRADE_STATUS_EXTENDED,
+        SMSG_LOOT_RESPONSE,
+        SMSG_DUEL_REQUESTED,
+        SMSG_TEXT_EMOTE,
+        SMSG_EMOTE,
+    };
+
     // The opcodes HandleBotOutgoingPacket handles in its own switch rather than queueing. Keep this list and the
     // switch's cases in step: a case missing here never reaches the switch.
     constexpr uint16 BotOutgoingDirectOpcodes[] = {
@@ -308,6 +328,18 @@ namespace
     }
 
     constexpr OpcodeMask OutgoingOpcodeMask = BuildOutgoingOpcodeMask();
+}
+
+void PacketHandlingHelper::DropMapPackets()
+{
+    std::lock_guard<std::mutex> lock(_queueLock);
+    std::vector<WorldPacket> kept;
+    for (; !queue.empty(); queue.pop())
+        if (std::find(std::begin(MapOpcodes), std::end(MapOpcodes), queue.top().GetOpcode()) == std::end(MapOpcodes))
+            kept.push_back(std::move(queue.top()));
+
+    for (auto itr = kept.rbegin(); itr != kept.rend(); ++itr)
+        queue.push(std::move(*itr));
 }
 
 bool PlayerbotAI::HandlesMasterIncomingOpcode(uint16 opcode)
@@ -1295,6 +1327,58 @@ void PlayerbotAI::HandleTeleportAck()
 
         return;
     }
+}
+
+void PlayerbotAI::HandleLayerChange()
+{
+    currentEngine = engines[BOT_STATE_NON_COMBAT];
+    currentState = BOT_STATE_NON_COMBAT;
+    inCombat = false;
+    spellInterruptRequested = false;
+    ResetJumpDestination();
+    if (reactionEngine)
+        reactionEngine->ResetReactions();
+
+    aiObjectContext->HandleLayerChange();
+    aiObjectContext->GetValue<Unit*>("old target")->Set(nullptr);
+    aiObjectContext->GetValue<Unit*>("current target")->Set(nullptr);
+    aiObjectContext->GetValue<GuidVector>("prioritized targets")->Reset();
+    aiObjectContext->GetValue<ObjectGuid>("pull target")->Set(ObjectGuid::Empty);
+    aiObjectContext->GetValue<ObjectGuid>("pull strategy target")->Set(ObjectGuid::Empty);
+    aiObjectContext->GetValue<ObjectGuid>("talk target")->Set(ObjectGuid::Empty);
+    aiObjectContext->GetValue<GuidPosition>("rpg target")->Set(GuidPosition());
+    aiObjectContext->GetValue<GuidSet&>("ignore rpg target")->Get().clear();
+    aiObjectContext->GetValue<LootObject>("loot target")->Set(LootObject());
+    aiObjectContext->GetValue<LootObjectStack*>("available loot")->Get()->Clear();
+    aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get().Reset();
+
+    // The travel target and the path to it are places and stay. The movement along the path has ended.
+    LastMovement& lastMove = aiObjectContext->GetValue<LastMovement&>("last movement")->Get();
+    TravelPath const path = lastMove.lastPath;
+    lastMove.Set(nullptr);
+    lastMove.setPath(path);
+
+    LastMovement& lastTaxi = aiObjectContext->GetValue<LastMovement&>("last taxi")->Get();
+    lastTaxi.Set(nullptr);
+    lastTaxi.taxiMaster.Clear();
+    lastTaxi.taxiNodes.clear();
+
+    rpgInfo.ForgetMapObjects();
+
+    botOutgoingPacketHandlers.DropMapPackets();
+    masterIncomingPacketHandlers.DropMapPackets();
+    masterOutgoingPacketHandlers.DropMapPackets();
+
+    // The queued actions keep the event that started them.
+    for (Engine* engine : engines)
+        engine->ClearQueue();
+
+    // Players near the bot are others now.
+    for (bool& isStarted : AllowActiveCheckStarted)
+        isStarted = false;
+
+    // The core brings the pet back after a second; a bot that calls it earlier loads it before it is saved.
+    SetNextCheckDelay(urand(1500, 2500));
 }
 
 void PlayerbotAI::Reset(bool full)

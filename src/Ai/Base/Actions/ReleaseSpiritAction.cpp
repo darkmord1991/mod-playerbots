@@ -205,6 +205,10 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
         return false;
     }
 
+    // The leader is in another layer of the map: he cannot help, and a dead bot cannot go there.
+    if (!bot->IsInMap(groupLeader))
+        return true;
+
     return ServerFacade::instance().IsDistanceGreaterThan(
         AI_VALUE2(float, "distance", "group leader"), sPlayerbotAIConfig.SightDistance);
 }

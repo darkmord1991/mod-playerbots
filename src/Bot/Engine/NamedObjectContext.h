@@ -339,6 +339,17 @@ public:
         return itr->second;
     }
 
+    // Calls the function for every object made so far. It must not look up objects of this list: the lock is not
+    // recursive.
+    template <class Function>
+    void ForEach(Function function)
+    {
+        std::shared_lock<std::shared_mutex> lock(createdLock);
+        for (auto const& [name, object] : created)
+            if (object)
+                function(object);
+    }
+
     // Deletes the objects whose name the predicate selects. Call it only when no other thread uses the list: a
     // pointer from GetContextObject() has no protection after the lock is released.
     template <class Predicate>

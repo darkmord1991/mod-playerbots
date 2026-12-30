@@ -551,7 +551,7 @@ public:
 
     // When the destination is on the same map and not underwater, snaps the Z of each underwater
     // waypoint to the water surface.
-    void surfaceSnapWaypoints(WorldPosition endPos);
+    void surfaceSnapWaypoints(WorldPosition endPos, Player const* bot);
 
     // Trims the path up to the given point. With `including`, it also removes the point.
     bool cutTo(PathNodePoint point, bool including);

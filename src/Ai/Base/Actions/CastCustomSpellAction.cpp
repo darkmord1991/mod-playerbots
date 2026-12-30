@@ -74,7 +74,8 @@ bool CastCustomSpellAction::Execute(Event event)
 
                 if (spell)
                 {
-                    if (Player* targetPlayer = ObjectAccessor::FindPlayerByName(targetName))
+                    Player* targetPlayer = ObjectAccessor::FindPlayerByName(targetName);
+                    if (targetPlayer && bot->IsInMap(targetPlayer))
                     {
                         target = targetPlayer;
                         text = truncatedText;

@@ -372,6 +372,8 @@ public:
     void AddHandler(uint16 opcode, std::string const handler);
     void Handle(ExternalEventHelper& helper);
     void AddPacket(WorldPacket const& packet);
+    // Drops the waiting packets about creatures, objects and players of the layer the bot left.
+    void DropMapPackets();
 
 private:
     std::map<uint16, std::string> handlers;
@@ -446,6 +448,9 @@ public:
     // movement and the combat log, which would cost two map lookups and two calls that do nothing.
     static bool HandlesOutgoingOpcode(uint16 opcode);
     void HandleTeleportAck();
+    // The bot is now in another layer of its map, at the same place: forgets the creatures, objects and players of
+    // the old one and goes on with what it did. World thread only, inside Map::AddPlayerToMap.
+    void HandleLayerChange();
     void TeleportTo(WorldLocation loc, bool resetAI = false);
     void ChangeEngine(BotState type);
     void ChangeEngineOnCombat();

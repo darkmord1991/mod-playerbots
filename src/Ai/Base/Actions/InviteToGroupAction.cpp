@@ -211,6 +211,10 @@ bool InviteGuildToGroupAction::Execute(Event /*event*/)
         if (player->GetMapId() != bot->GetMapId() && player->GetLevel() < 30)
             continue;
 
+        // Near by position, but in another layer of the map
+        if (player->GetMapId() == bot->GetMapId() && !bot->IsInMap(player))
+            continue;
+
         if (WorldPosition(player).distance(bot) > 1000 && player->GetLevel() < 15)
             continue;
 

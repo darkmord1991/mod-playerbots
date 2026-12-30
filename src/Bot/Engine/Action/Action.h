@@ -88,6 +88,8 @@ public:
     virtual bool isUsefulWithoutControl() { return false; }
     void Update() {}
     void Reset() {}
+    // The bot is now in another layer of its map: forget creatures and objects of the old one.
+    virtual void HandleLayerChange() {}
     virtual Unit* GetTarget();
     virtual Value<Unit*>* GetTargetValue();
     virtual std::string const GetTargetName() { return "self target"; }

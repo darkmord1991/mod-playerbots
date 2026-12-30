@@ -90,7 +90,7 @@ Engine::~Engine(void)
     strategies.clear();
 }
 
-void Engine::Reset()
+void Engine::ClearQueue()
 {
     ActionNode* action = nullptr;
 
@@ -98,7 +98,11 @@ void Engine::Reset()
     {
         delete action;
     }
+}
 
+void Engine::Reset()
+{
+    ClearQueue();
     ClearStrategyData();
 }
 

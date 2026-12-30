@@ -121,6 +121,9 @@ bool FindCorpseAction::Execute(Event /*event*/)
     if (!corpse)
         return false;
 
+    if (groupLeader && !bot->IsInMap(groupLeader))
+        groupLeader = nullptr;
+
     // if (groupLeader)
     // {
     //     if (!GET_PLAYERBOT_AI(groupLeader) &&

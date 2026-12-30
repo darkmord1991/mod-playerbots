@@ -2039,7 +2039,7 @@ TeleportSpot SpotOf(Map* map, Player* bot, float x, float y, float z)
 std::mutex BankArrivalsLock;
 std::unordered_map<std::string, WorldLocation> BankArrivals;  // map:x:y:z of the banker -> the arrival
 
-WorldLocation BankArrival(WorldLocation const& banker)
+WorldLocation BankArrival(WorldLocation const& banker, Player const* bot)
 {
     std::string const key = std::to_string(banker.GetMapId()) + ":" + std::to_string(banker.GetPositionX()) + ":" +
                             std::to_string(banker.GetPositionY()) + ":" + std::to_string(banker.GetPositionZ());
@@ -2056,7 +2056,7 @@ WorldLocation BankArrival(WorldLocation const& banker)
     static constexpr float OnTerrain = 1.0f;        // over the map's grid height
 
     WorldLocation arrival = banker;
-    if (Map* map = sMapMgr->FindMap(banker.GetMapId(), 0))
+    if (Map* map = WorldPosition(banker).getMap(bot))
     {
         PositionFullTerrainStatus here;
         map->GetFullTerrainStatusForPosition(PHASEMASK_NORMAL, banker.GetPositionX(), banker.GetPositionY(),
@@ -2195,7 +2195,7 @@ bool RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
                                        // sPlayerbotAIConfig.GrindDistance / 2 : 0);
         float z = loc.GetPositionZ();
 
-        Map* map = sMapMgr->FindMap(loc.GetMapId(), 0);
+        Map* map = tlocs[i].getMap(bot);
         if (!map)
             continue;
 
@@ -2414,7 +2414,7 @@ void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
         {
             // Outdoors around the bank, not inside it (BankArrival); the home is set there too
             for (WorldLocation& loc : locs)
-                loc = BankArrival(loc);
+                loc = BankArrival(loc, bot);
             RandomTeleport(bot, locs, /*hearth=*/true, /*guardArrival=*/true);
             return;
         }

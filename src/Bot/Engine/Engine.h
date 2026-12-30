@@ -65,6 +65,8 @@ public:
     Engine(PlayerbotAI* botAI, AiObjectContext* factory);
 
     virtual void Init();
+    // Drops the queued actions and keeps triggers and multipliers, which Init() would build again.
+    void ClearQueue();
     void addStrategy(std::string const name, bool init = true);
     void addStrategies(std::string first, ...);
     void addStrategiesNoInit(std::string first, ...);

@@ -576,7 +576,7 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 
 bool MovementAction::MoveNear(WorldObject* target, float distance, MovementPriority priority)
 {
-    if (!target)
+    if (!target || !bot->IsInMap(target))
         return false;
 
     UpdateMovementState();
@@ -1318,7 +1318,7 @@ bool MovementAction::Flee(Unit* target)
     if (!target)
         target = master;
 
-    if (!target)
+    if (!target || !bot->IsInMap(target))
         return false;
 
     EmitDebugMove("Flee", "flee", target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
@@ -3656,6 +3656,16 @@ bool MovementAction::FindBoardingPointOnTransport(Map* map, Transport* expectedT
     return true;
 }
 
+void MovementAction::HandleLayerChange()
+{
+    // The lifts of the new layer are other objects with a timetable of their own.
+    dockingTransport.Clear();
+    boardStepping = false;
+    liftStepReturning = false;
+    liftStepAbortMs = 0;
+    liftRescueMs = 0;
+}
+
 bool MovementAction::IsTransportStopped(Transport* transport)
 {
     uint32 const now = getMSTime();
@@ -4364,7 +4374,7 @@ bool MovementAction::MoveTo2(WorldPosition endPos,
                     break;
 
                 WorldPosition wp = p.point;
-                if (wp.isInWater())
+                if (wp.isInWater(bot))
                     break;
                 viaLiftDock = viaLiftDock || liftDock;
                 dry.push_back(liftDock ? PathNodePoint{p.point, PathNodeType::NODE_PATH, 0} : p);
@@ -4406,7 +4416,7 @@ bool MovementAction::MoveTo2(WorldPosition endPos,
 
     // If the destination is not underwater, move the underwater waypoints to the water
     // surface. Thus the bot swims on the surface and does not dive.
-    path.surfaceSnapWaypoints(endPos);
+    path.surfaceSnapWaypoints(endPos, bot);
 
     // Telemetry: show the coordinates of the path end, the bot, and the destination. This
     // shows if the resolved path goes to the correct place.
@@ -4509,7 +4519,7 @@ bool MovementAction::DispatchMovement(TravelPath path, [[maybe_unused]] WorldPos
     ForcedMovement moveMode = FORCED_MOVEMENT_RUN;
     if (Player* master = botAI->GetMaster())
     {
-        if (bot->IsFriendlyTo(master) && master->IsWalking() &&
+        if (bot->IsInMap(master) && bot->IsFriendlyTo(master) && master->IsWalking() &&
             bot->GetExactDist2d(master) < 5.0f)
         {
             moveMode = FORCED_MOVEMENT_WALK;

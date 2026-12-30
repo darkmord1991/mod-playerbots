@@ -156,12 +156,13 @@ public:
     uint32 getVisitors() { return visitors; }
 
     bool isOverworld();
-    bool isInWater();
-    bool isUnderWater();
+    // On a map thread give the unit that asks: for water in a building the objects of its layer are looked at.
+    bool isInWater(WorldObject const* unit = nullptr);
+    bool isUnderWater(WorldObject const* unit = nullptr);
     bool isDarkWater();
     // Snaps Z to the water surface (level + 0.5y). Returns false if the point is not in or under
     // water, or if the water level is not available.
-    bool setAtWaterSurface();
+    bool setAtWaterSurface(WorldObject const* unit);
     bool IsValid();
 
     WorldPosition relPoint(WorldPosition* center);
@@ -287,6 +288,9 @@ public:
     MapEntry const* getMapEntry();
     uint32 getInstanceId();
     Map* getMap();
+    // The layer of the unit when this place is on its map, else as getMap(). For all that looks at doors, bridges or
+    // other objects, which the layers do not share as they do the terrain.
+    Map* getMap(WorldObject const* unit);
     float getHeight();  // remove const - whipowill
 
     std::set<Transport*> getTransports(uint32 entry = 0);
@@ -317,7 +321,7 @@ public:
     std::vector<WorldPosition> fromPointsArray(std::vector<G3D::Vector3> path);
 
     // Pathfinding
-    std::vector<WorldPosition> getPathStepFrom(WorldPosition startPos, PathGenerator& pathfinder);
+    std::vector<WorldPosition> getPathStepFrom(WorldPosition startPos, PathGenerator& pathfinder, Unit const* unit);
     // keepLimited: a step that fills the point limit of the path generator keeps its points, and the chain continues
     // from the last one. Without it, such a step gives no path. Use it only for a long trip of a bot.
     std::vector<WorldPosition> getPathFromPath(std::vector<WorldPosition> startPath, Unit* bot, uint8 maxAttempt = 40,
@@ -473,11 +477,12 @@ public:
     CreatureTemplate const* GetCreatureTemplate();
     GameObjectTemplate const* GetGameObjectTemplate();
 
-    WorldObject* GetWorldObject();
-    GameObject* GetGameObject();
-    Unit* GetUnit();
-    Creature* GetCreature();
-    Player* GetPlayer();
+    // The live object, only on the map the bot is on: the map id does not tell the layer.
+    WorldObject* GetWorldObject(Player const* bot);
+    GameObject* GetGameObject(Player const* bot);
+    Unit* GetUnit(Player const* bot);
+    Creature* GetCreature(Player const* bot);
+    Player* GetPlayer(Player const* bot);
 
     bool HasNpcFlag(NPCFlags flag);
 
@@ -487,6 +492,8 @@ public:
     bool operator<(ObjectGuid const& guid) const { return GetRawValue() < guid.GetRawValue(); }
 
 private:
+    Map* FindMapOf(Player const* bot) const;
+
     bool loadedFromDB;
 };
 

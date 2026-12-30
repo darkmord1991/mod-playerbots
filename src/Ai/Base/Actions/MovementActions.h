@@ -140,6 +140,8 @@ public:
     // PlayerbotAI also uses it.
     static bool IsStandingOnTransport(Transport* transport, Unit* unit);
 
+    void HandleLayerChange() override;
+
 protected:
     // Only with the "debug move" non-combat strategy. Subclasses can override it to add context.
     virtual void EmitDebugMove(char const* method, char const* generator, float x, float y, float z,

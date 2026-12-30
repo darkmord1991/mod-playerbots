@@ -104,6 +104,30 @@ void NewRpgInfo::Reset()
     ignoredQuestGivers.clear();
 }
 
+void NewRpgInfo::ForgetMapObjects()
+{
+    questGiver.Clear();
+    ignoredQuestGivers.clear();
+    moveFarCorridor.clear();
+
+    if (auto* wander = std::get_if<WanderNpc>(&data))
+    {
+        wander->npcOrGo.Clear();
+        wander->lastReach = 0;
+    }
+    else if (auto* quest = std::get_if<DoQuest>(&data))
+    {
+        // Without the times of use and talk the bot would wait for a credit and then give up the objective.
+        quest->questObject.Clear();
+        quest->unreachableQuestObject.Clear();
+        quest->questObjectUsedAt = 0;
+        quest->questTalker.Clear();
+        quest->questTalkerIsPrey = false;
+        quest->questTalkedTo.clear();
+        quest->questTalkedAt = 0;
+    }
+}
+
 void NewRpgInfo::SetMoveFarTo(WorldPosition pos)
 {
     nearestMoveFarDis = FLT_MAX;

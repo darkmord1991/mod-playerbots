@@ -21,7 +21,7 @@ bool NewRpgOutdoorPvpAction::Execute(Event)
         return false;
 
     uint32 zoneId = bot->GetZoneId();
-    OutdoorPvP* outdoorPvP = sOutdoorPvPMgr->GetOutdoorPvPToZoneId(zoneId);
+    OutdoorPvP* outdoorPvP = bot->GetOutdoorPvP();  // none in the further layers of a map
     if (!outdoorPvP || zoneId == AREA_NAGRAND)
     {
         botAI->rpgInfo.ChangeToIdle();

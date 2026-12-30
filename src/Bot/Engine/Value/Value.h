@@ -42,6 +42,8 @@ public:
     virtual ~UntypedValue() {}
     virtual void Update() {}
     virtual void Reset() {}
+    // The next read calculates again: the bot changed the layer and the cached result belongs to the old one.
+    virtual void ForgetCached() {}
     virtual std::string const Format() { return "?"; }
     virtual std::string const Save() { return "?"; }
     virtual bool Load([[maybe_unused]] std::string const value) { return false; }
@@ -149,6 +151,7 @@ public:
     void Set(T val) override { value = val; }
     void Update() override {}
     void Reset() override { lastCheckTime = 0; }
+    void ForgetCached() override { lastCheckTime = 0; }
 
 protected:
     virtual T Calculate() = 0;
@@ -178,6 +181,9 @@ public:
     {
         this->Reset();
     }
+
+    // World data that no layer changes, and some of it is slow to read
+    void ForgetCached() override {}
 
     T Get() override
     {

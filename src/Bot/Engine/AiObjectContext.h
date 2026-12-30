@@ -85,6 +85,8 @@ public:
     // Deletes the item values made for one item id, name or spell ("item usage::1234"). They calculate again on each
     // read, so they keep no data, but without this the bot keeps one object per item until logout. World thread only.
     uint32 ReleaseItemValues();
+    // Drops cached values and what the actions remember of the old layer. World thread only.
+    void HandleLayerChange();
     std::set<std::string> GetSupportedStrategies();
     std::set<std::string> GetSupportedActions();
     std::string const FormatValues();

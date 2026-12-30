@@ -72,6 +72,10 @@ bool SeeSpellAction::Execute(Event event)
     if (spellId != RTSC_MOVE_SPELL)
         return false;
 
+    // The packet is read with the objects of the master's map.
+    if (!bot->IsInMap(master))
+        return false;
+
     // should not throw exception,just defensive measure to prevent any crashes when core function breaks.
     SpellCastTargets targets;
     try

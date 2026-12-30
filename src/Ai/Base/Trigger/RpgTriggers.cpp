@@ -185,7 +185,7 @@ bool RpgHealTrigger::IsActive()
 
     GuidPosition guidP(getGuidP());
 
-    Unit* unit = guidP.GetUnit();
+    Unit* unit = guidP.GetUnit(bot);
 
     if (!unit)
         return false;
@@ -287,7 +287,7 @@ bool RpgSpellTrigger::IsActive()
     if (guidP.IsPlayer())
         return false;
 
-    if (!guidP.GetWorldObject())
+    if (!guidP.GetWorldObject(bot))
         return false;
 
     return true;
@@ -300,7 +300,7 @@ bool RpgCraftTrigger::IsActive()
     if (guidP.IsPlayer())
         return false;
 
-    if (!guidP.GetWorldObject())
+    if (!guidP.GetWorldObject(bot))
         return false;
 
     return true;
@@ -313,8 +313,8 @@ bool RpgTradeUsefulTrigger::IsActive()
     if (!guidP.IsPlayer())
         return false;
 
-    Player* player = guidP.GetPlayer();
-    if (!player)
+    Player* player = guidP.GetPlayer(bot);
+    if (!player || !bot->IsInMap(player))
         return false;
 
     // More code/botAI-value here to see if bot is friendly enough.
@@ -371,7 +371,7 @@ bool RpgDuelTrigger::IsActive()
     if (!guidP.IsPlayer())
         return false;
 
-    Player* player = guidP.GetPlayer();
+    Player* player = guidP.GetPlayer(bot);
 
     if (!player)
         return false;

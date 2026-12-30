@@ -1190,7 +1190,7 @@ bool TravelPath::UpcomingSpecialMovement(Player* bot, float maxDist, bool onTran
     if (startP->type == PathNodeType::NODE_FLIGHTPATH)
     {
         float const fmDist = startPos.distance(startP->point);
-        Map* map = fmDist < FLIGHT_MASTER_HANDOFF_DISTANCE ? startPos.getMap() : nullptr;
+        Map* map = fmDist < FLIGHT_MASTER_HANDOFF_DISTANCE ? startPos.getMap(bot) : nullptr;
         bool const inSight =
             !map || map->isInLineOfSight(startPos.GetPositionX(), startPos.GetPositionY(),
                                          startPos.GetPositionZ() + 2.0f, startP->point.GetPositionX(),
@@ -1310,19 +1310,19 @@ void TravelPath::ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets)
     fullPath.erase(std::next(endP), fullPath.end());
 }
 
-void TravelPath::surfaceSnapWaypoints(WorldPosition endPos)
+void TravelPath::surfaceSnapWaypoints(WorldPosition endPos, Player const* bot)
 {
     if (fullPath.empty())
         return;
     // Only for the same map and a destination that is not underwater. If the destination is
     // underwater, the bot must dive. Then do not change the waypoints.
     if (fullPath.front().point.GetMapId() != endPos.GetMapId() ||
-        endPos.isUnderWater())
+        endPos.isUnderWater(bot))
         return;
     for (auto& p : fullPath)
     {
-        if (p.point.isUnderWater())
-            p.point.setAtWaterSurface();
+        if (p.point.isUnderWater(bot))
+            p.point.setAtWaterSurface(bot);
     }
 }
 

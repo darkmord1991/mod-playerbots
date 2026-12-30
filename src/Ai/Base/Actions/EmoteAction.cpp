@@ -666,7 +666,7 @@ bool EmoteAction::Execute(Event event)
         if (namlen > 1)
             p >> nam;
 
-        pSource = ObjectAccessor::FindPlayer(source);
+        pSource = ObjectAccessor::GetPlayer(*bot, source);
         if (pSource && (pSource->GetGUID() != bot->GetGUID()) &&
             ((urand(0, 1) && bot->HasInArc(static_cast<float>(M_PI), pSource, 10.0f)) ||
              (namlen > 1 && strstri(bot->GetName().c_str(), nam.c_str()))))
@@ -687,7 +687,7 @@ bool EmoteAction::Execute(Event event)
         p.rpos(0);
         p >> emoteId >> source;
 
-        pSource = ObjectAccessor::FindPlayer(source);
+        pSource = ObjectAccessor::GetPlayer(*bot, source);
         if (pSource && pSource != bot && ServerFacade::instance().GetDistance2d(bot, pSource) < sPlayerbotAIConfig.FarDistance &&
             emoteId != EMOTE_ONESHOT_NONE)
         {

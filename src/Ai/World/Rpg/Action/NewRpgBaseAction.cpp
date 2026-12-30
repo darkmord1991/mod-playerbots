@@ -1461,8 +1461,7 @@ bool NewRpgBaseAction::CheckRpgStatusAvailable(NewRpgStatus status)
             if (zoneId == AREA_NAGRAND)
                 return false;
 
-            OutdoorPvP* outdoorPvP = sOutdoorPvPMgr->GetOutdoorPvPToZoneId(zoneId);
-            return outdoorPvP != nullptr;
+            return bot->GetOutdoorPvP() != nullptr;  // none in the further layers of a map
         }
         default:
             return false;

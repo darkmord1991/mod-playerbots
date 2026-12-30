@@ -30,17 +30,17 @@ bool MoveToRpgTargetAction::Execute(Event /*event*/)
     else
         return false;
 
-    if (botAI->HasStrategy("debug rpg", BOT_STATE_NON_COMBAT) && guidP.GetWorldObject())
+    if (botAI->HasStrategy("debug rpg", BOT_STATE_NON_COMBAT) && guidP.GetWorldObject(bot))
     {
         std::ostringstream out;
         out << "Heading to: ";
-        out << chat->FormatWorldobject(guidP.GetWorldObject());
+        out << chat->FormatWorldobject(guidP.GetWorldObject(bot));
         botAI->TellMasterNoFacing(out);
     }
 
     if (guidP.IsPlayer())
     {
-        Player* player = guidP.GetPlayer();
+        Player* player = guidP.GetPlayer(bot);
 
         if (player && GET_PLAYERBOT_AI(player))
         {
@@ -123,7 +123,7 @@ bool MoveToRpgTargetAction::isUseful()
     if (!guidP)
         return false;
 
-    WorldObject* wo = guidP.GetWorldObject();
+    WorldObject* wo = guidP.GetWorldObject(bot);
     if (!wo)
         return false;
 

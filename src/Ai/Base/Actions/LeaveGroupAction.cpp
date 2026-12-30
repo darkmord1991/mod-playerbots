@@ -153,10 +153,13 @@ bool LeaveFarAwayAction::isUseful()
     if (abs(int32(groupLeader->GetLevel() - bot->GetLevel())) > 4)
         return true;
 
-    if (bot->GetMapId() != groupLeader->GetMapId() || bot->GetDistance2d(groupLeader) >= 2 * sPlayerbotAIConfig.RpgDistance)
-    {
-        return true;
-    }
+    // A leader on a loading screen is in no map yet: decide after the arrival.
+    if (!groupLeader->IsInWorld())
+        return false;
 
-    return false;
+    // A leader in another layer of the map is not far away: the core brings the group together.
+    if (!bot->IsInMap(groupLeader))
+        return bot->GetMapId() != groupLeader->GetMapId() || bot->GetMap()->Instanceable();
+
+    return bot->GetDistance2d(groupLeader) >= 2 * sPlayerbotAIConfig.RpgDistance;
 }

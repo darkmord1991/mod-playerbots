@@ -35,7 +35,7 @@ bool TradeAction::Execute(Event event)
         if (!player && botAI->GetMaster())
             player = botAI->GetMaster();
 
-        if (!player)
+        if (!player || !bot->IsInMap(player))
             return false;
 
         if (!player->GetTrader())

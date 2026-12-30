@@ -167,7 +167,7 @@ bool PetitionOfferNearbyAction::Execute(Event /*event*/)
     GuidVector nearGuids = botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest friendly players")->Get();
     for (auto& i : nearGuids)
     {
-        Player* player = ObjectAccessor::FindPlayer(i);
+        Player* player = ObjectAccessor::GetPlayer(*bot, i);
 
         if (!player)
             continue;

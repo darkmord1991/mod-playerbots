@@ -102,7 +102,7 @@ void FleeManager::calculatePossibleDestinations(std::vector<FleePoint*>& points)
 
                 bot->UpdateAllowedPositionZ(x, y, z);
 
-                Map* map = startPosition.getMap();
+                Map* map = startPosition.getMap(bot);
                 if (map && map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
                     continue;
 

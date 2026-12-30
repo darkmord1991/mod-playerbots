@@ -138,7 +138,7 @@ bool GuildManageNearbyAction::Execute(Event /*event*/)
     GuidVector nearGuids = botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest friendly players")->Get();
     for (auto& guid : nearGuids)
     {
-        Player* player = ObjectAccessor::FindPlayer(guid);
+        Player* player = ObjectAccessor::GetPlayer(*bot, guid);
 
         if (!player || bot == player)
             continue;

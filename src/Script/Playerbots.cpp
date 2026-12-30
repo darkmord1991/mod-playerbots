@@ -450,6 +450,14 @@ public:
     // Bots update map strategies in HandleTeleportAck, which selfbots never reach.
     void OnPlayerMapChanged(Player* player) override
     {
+        if (player->IsChangingLayer())
+        {
+            if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(player))
+                botAI->HandleLayerChange();
+
+            return;
+        }
+
         if (MapTraceEnabled())
             TraceBotMapEntry(player);
 

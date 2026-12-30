@@ -25,7 +25,7 @@ bool ChooseRpgTargetAction::HasSameTarget(ObjectGuid guid, uint32 max, GuidVecto
 
     for (auto& i : nearGuids)
     {
-        Player* player = ObjectAccessor::FindPlayer(i);
+        Player* player = ObjectAccessor::GetPlayer(*bot, i);
         if (!player)
             continue;
 
@@ -164,18 +164,18 @@ bool ChooseRpgTargetAction::Execute(Event /*event*/)
 
         // float priority = 1; //not used, line marked for removal.
 
-        if (guidP.GetWorldObject() && !isFollowValid(bot, guidP.GetWorldObject()))
+        if (guidP.GetWorldObject(bot) && !isFollowValid(bot, guidP.GetWorldObject(bot)))
             continue;
 
         if (guidP.IsGameObject())
         {
-            GameObject* go = guidP.GetGameObject();
+            GameObject* go = guidP.GetGameObject(bot);
             if (!go || !go->isSpawned() || go->GetGoState() != GO_STATE_READY)
                 continue;
         }
         else if (guidP.IsPlayer())
         {
-            Player* player = guidP.GetPlayer();
+            Player* player = guidP.GetPlayer(bot);
             if (!player)
                 continue;
 
@@ -254,11 +254,11 @@ bool ChooseRpgTargetAction::Execute(Event /*event*/)
         return false;
     }
 
-    if (botAI->HasStrategy("debug", BOT_STATE_NON_COMBAT) && guidP.GetWorldObject())
+    if (botAI->HasStrategy("debug", BOT_STATE_NON_COMBAT) && guidP.GetWorldObject(bot))
     {
         std::ostringstream out;
         out << "found: ";
-        out << chat->FormatWorldobject(guidP.GetWorldObject());
+        out << chat->FormatWorldobject(guidP.GetWorldObject(bot));
         out << " " << relevances.front();
 
         botAI->TellMasterNoFacing(out);

@@ -278,18 +278,18 @@ bool WorldPosition::isOverworld()
            GetMapId() == MAP_NORTHREND;
 }
 
-bool WorldPosition::isInWater()
+bool WorldPosition::isInWater(WorldObject const* unit)
 {
-    return getMap() ? getMap()->IsInWater(PHASEMASK_NORMAL, GetPositionX(), GetPositionY(), GetPositionZ(),
-                                          DEFAULT_COLLISION_HEIGHT)
-                    : false;
+    Map* map = getMap(unit);
+    return map && map->IsInWater(PHASEMASK_NORMAL, GetPositionX(), GetPositionY(), GetPositionZ(),
+                                 DEFAULT_COLLISION_HEIGHT);
 };
 
-bool WorldPosition::isUnderWater()
+bool WorldPosition::isUnderWater(WorldObject const* unit)
 {
-    return getMap() ? getMap()->IsUnderWater(PHASEMASK_NORMAL, GetPositionX(), GetPositionY(), GetPositionZ(),
-                                             DEFAULT_COLLISION_HEIGHT)
-                    : false;
+    Map* map = getMap(unit);
+    return map && map->IsUnderWater(PHASEMASK_NORMAL, GetPositionX(), GetPositionY(), GetPositionZ(),
+                                    DEFAULT_COLLISION_HEIGHT);
 };
 
 bool WorldPosition::isDarkWater()
@@ -306,11 +306,11 @@ bool WorldPosition::isDarkWater()
            (liquidData.Flags & MAP_LIQUID_TYPE_DARK_WATER) != 0;
 };
 
-bool WorldPosition::setAtWaterSurface()
+bool WorldPosition::setAtWaterSurface(WorldObject const* unit)
 {
-    if (!isInWater() && !isUnderWater())
+    if (!isInWater(unit) && !isUnderWater(unit))
         return false;
-    Map* map = getMap();
+    Map* map = getMap(unit);
     if (!map)
         return false;
     // The water check above makes sure that this returns the water level, not the ground level.
@@ -460,6 +460,12 @@ uint32 WorldPosition::getInstanceId()
 Map* WorldPosition::getMap()
 {
     return sMapMgr->FindMap(GetMapId(), getMapEntry()->Instanceable() ? getInstanceId() : 0);
+}
+
+Map* WorldPosition::getMap(WorldObject const* unit)
+{
+    Map* map = unit ? unit->FindMap() : nullptr;
+    return map && map->GetId() == GetMapId() && !map->Instanceable() ? map : getMap();
 }
 
 float WorldPosition::getHeight()  // remove const - whipowill
@@ -728,7 +734,7 @@ void TravelMgr::ReleasePathingCreatures()
 }
 
 // A single pathfinding attempt from one position to another. Returns pathfinding status and path.
-std::vector<WorldPosition> WorldPosition::getPathStepFrom(WorldPosition startPos, PathGenerator& path)
+std::vector<WorldPosition> WorldPosition::getPathStepFrom(WorldPosition startPos, PathGenerator& path, Unit const* unit)
 {
     // Use the overload with an explicit start. Without it, each step starts at the current position
     // of the unit, and the chain does not advance.
@@ -757,9 +763,9 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(WorldPosition startPos
         WorldPosition lastPoint = retvec.back();
         float dist = lastPoint.distance(&end);
 
-        if (dist < 50.0f && lastPoint.isUnderWater() && end.isUnderWater())
+        if (dist < 50.0f && lastPoint.isUnderWater(unit) && end.isUnderWater(unit))
         {
-            Map* m = end.getMap();
+            Map* m = end.getMap(unit);
             bool inLos = m && m->isInLineOfSight(
                 lastPoint.GetPositionX(), lastPoint.GetPositionY(), lastPoint.GetPositionZ() + 1.0f,
                 end.GetPositionX(), end.GetPositionY(), end.GetPositionZ() + 1.0f,
@@ -860,7 +866,7 @@ std::vector<WorldPosition> WorldPosition::getPathFromPath(std::vector<WorldPosit
         // If not, BuildPolyPath recycles the old corridor, and the chain bends.
         path.Clear();
 
-        subPath = getPathStepFrom(currentPos, path);
+        subPath = getPathStepFrom(currentPos, path, pathUnit);
         ++probe.steps;
         probe.lastPathType = path.GetPathType();
 
@@ -1019,7 +1025,7 @@ bool WorldPosition::GetReachableRandomPointOnGround(Player* bot, float radius, b
     float x = GetPositionX();
     float y = GetPositionY();
     float z = GetPositionZ();
-    bool canReach = getMap()->CanReachPositionAndGetValidCoords(bot, x, y, z);
+    bool canReach = getMap(bot)->CanReachPositionAndGetValidCoords(bot, x, y, z);
     setX(x);
     setY(y);
     setZ(z);
@@ -1094,28 +1100,35 @@ GameObjectTemplate const* GuidPosition::GetGameObjectTemplate()
     return IsGameObject() ? sObjectMgr->GetGameObjectTemplate(GetEntry()) : nullptr;
 }
 
-WorldObject* GuidPosition::GetWorldObject()
+Map* GuidPosition::FindMapOf(Player const* bot) const
 {
-    if (!*this)
+    Map* map = bot->FindMap();
+    return map && map->GetId() == GetMapId() ? map : nullptr;
+}
+
+WorldObject* GuidPosition::GetWorldObject(Player const* bot)
+{
+    Map* map = FindMapOf(bot);
+    if (!*this || !map)
         return nullptr;
 
     switch (GetHigh())
     {
         case HighGuid::Player:
-            return GetPlayer();
+            return GetPlayer(bot);
         case HighGuid::Transport:
         case HighGuid::Mo_Transport:
         case HighGuid::GameObject:
-            return GetGameObject();
+            return GetGameObject(bot);
         case HighGuid::Vehicle:
         case HighGuid::Unit:
-            return GetCreature();
+            return GetCreature(bot);
         case HighGuid::Pet:
-            return getMap()->GetPet(*this);
+            return map->GetPet(*this);
         case HighGuid::DynamicObject:
-            return getMap()->GetDynamicObject(*this);
+            return map->GetDynamicObject(*this);
         case HighGuid::Corpse:
-            return getMap()->GetCorpse(*this);
+            return map->GetCorpse(*this);
         default:
             return nullptr;
     }
@@ -1123,51 +1136,50 @@ WorldObject* GuidPosition::GetWorldObject()
     return nullptr;
 }
 
-GameObject* GuidPosition::GetGameObject()
+GameObject* GuidPosition::GetGameObject(Player const* bot)
 {
-    if (!*this)
+    Map* map = FindMapOf(bot);
+    if (!*this || !map)
         return nullptr;
 
-    if (loadedFromDB)
-        return ObjectAccessor::GetSpawnedGameObjectByDBGUID(GetMapId(), GetCounter());
+    if (!loadedFromDB)
+        return map->GetGameObject(*this);
 
-    return getMap()->GetGameObject(*this); // fallback
+    auto const bounds = map->GetGameObjectBySpawnIdStore().equal_range(GetCounter());
+    return bounds.first != bounds.second ? bounds.first->second : nullptr;
 }
 
-Unit* GuidPosition::GetUnit()
+Unit* GuidPosition::GetUnit(Player const* bot)
 {
-    if (!*this)
+    Map* map = FindMapOf(bot);
+    if (!*this || !map)
         return nullptr;
 
     if (IsPlayer())
-        return GetPlayer();
+        return GetPlayer(bot);
 
     if (IsPet())
-        return getMap()->GetPet(*this);
+        return map->GetPet(*this);
 
-    return GetCreature();
+    return GetCreature(bot);
 }
 
-Creature* GuidPosition::GetCreature()
+Creature* GuidPosition::GetCreature(Player const* bot)
 {
-    if (!*this)
+    Map* map = FindMapOf(bot);
+    if (!*this || !map)
         return nullptr;
 
-    if (loadedFromDB)
-        return ObjectAccessor::GetSpawnedCreatureByDBGUID(GetMapId(), GetCounter());
+    if (!loadedFromDB)
+        return map->GetCreature(*this);
 
-    return getMap()->GetCreature(*this); // fallback
+    auto const bounds = map->GetCreatureBySpawnIdStore().equal_range(GetCounter());
+    return bounds.first != bounds.second ? bounds.first->second : nullptr;
 }
 
-Player* GuidPosition::GetPlayer()
+Player* GuidPosition::GetPlayer(Player const* bot)
 {
-    if (!*this)
-        return nullptr;
-
-    if (IsPlayer())
-        return ObjectAccessor::FindPlayer(*this);
-
-    return nullptr;
+    return IsPlayer() ? ObjectAccessor::GetPlayer(bot->FindMap(), *this) : nullptr;
 }
 
 bool GuidPosition::HasNpcFlag(NPCFlags flag) { return IsCreature() && GetCreatureTemplate()->npcflag & flag; }

@@ -89,7 +89,7 @@ void RpgHelper::setDelay(bool waitForGroup)
         botAI->SetNextCheckDelay(sPlayerbotAIConfig.RpgDelay / 5);
 }
 
-bool RpgSubAction::isPossible() { return rpg->guidP() && rpg->guidP().GetWorldObject(); }
+bool RpgSubAction::isPossible() { return rpg->guidP() && rpg->guidP().GetWorldObject(bot); }
 
 bool RpgSubAction::isUseful() { return rpg->InRange(); }
 
@@ -127,7 +127,7 @@ bool RpgEmoteAction::isUseful() { return rpg->InRange() && !botAI->HasGameClient
 
 bool RpgEmoteAction::Execute(Event /*event*/)
 {
-    uint32 type = TalkAction::GetRandomEmote(rpg->guidP().GetUnit());
+    uint32 type = TalkAction::GetRandomEmote(rpg->guidP().GetUnit(bot));
 
     WorldPacket p1;
     p1 << rpg->guid();
@@ -262,7 +262,7 @@ bool RpgTrainAction::isUseful()
     if (!rpg->InRange())
         return false;
 
-    Creature* creature = rpg->guidP().GetCreature();
+    Creature* creature = rpg->guidP().GetCreature(bot);
     if (!creature)
         return false;
 
@@ -350,26 +350,26 @@ std::string const RpgUseAction::ActionName() { return "use"; }
 
 Event RpgUseAction::ActionEvent(Event /*event*/)
 {
-    return Event("rpg action", chat->FormatWorldobject(rpg->guidP().GetWorldObject()));
+    return Event("rpg action", chat->FormatWorldobject(rpg->guidP().GetWorldObject(bot)));
 }
 
 std::string const RpgSpellAction::ActionName() { return "cast random spell"; }
 
 Event RpgSpellAction::ActionEvent(Event /*event*/)
 {
-    return Event("rpg action", chat->FormatWorldobject(rpg->guidP().GetWorldObject()));
+    return Event("rpg action", chat->FormatWorldobject(rpg->guidP().GetWorldObject(bot)));
 }
 
 std::string const RpgCraftAction::ActionName() { return "craft random item"; }
 
 Event RpgCraftAction::ActionEvent(Event /*event*/)
 {
-    return Event("rpg action", chat->FormatWorldobject(rpg->guidP().GetWorldObject()));
+    return Event("rpg action", chat->FormatWorldobject(rpg->guidP().GetWorldObject(bot)));
 }
 
 std::vector<Item*> RpgTradeUsefulAction::CanGiveItems(GuidPosition guidPosition)
 {
-    Player* player = guidPosition.GetPlayer();
+    Player* player = guidPosition.GetPlayer(bot);
 
     std::vector<Item*> giveItems;
 
@@ -406,7 +406,7 @@ bool RpgTradeUsefulAction::Execute(Event /*event*/)
 {
     GuidPosition guidP = AI_VALUE(GuidPosition, "rpg target");
 
-    Player* player = guidP.GetPlayer();
+    Player* player = guidP.GetPlayer(bot);
 
     if (!player)
         return false;
@@ -434,7 +434,7 @@ bool RpgTradeUsefulAction::Execute(Event /*event*/)
                 botAI->TellMasterNoFacing(PlayerbotTextMgr::instance().GetBotTextOrDefault(
                     "rpg_item_better_for_player",
                     "You can use this %item better than me, %player.",
-                    {{"%item", chat->FormatItem(item->GetTemplate())}, {"%player", guidP.GetPlayer()->GetName()}}));
+                    {{"%item", chat->FormatItem(item->GetTemplate())}, {"%player", guidP.GetPlayer(bot)->GetName()}}));
             else
                 bot->Say(PlayerbotTextMgr::instance().GetBotTextOrDefault(
                              "rpg_item_better_for_player",
@@ -488,7 +488,7 @@ bool RpgDuelAction::Execute(Event /*event*/)
 {
     GuidPosition guidP = AI_VALUE(GuidPosition, "rpg target");
 
-    Player* player = guidP.GetPlayer();
+    Player* player = guidP.GetPlayer(bot);
 
     if (!player)
         return false;

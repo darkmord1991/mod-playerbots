@@ -238,6 +238,8 @@ struct NewRpgInfo
     void ChangeToIdle();
     bool CanChangeTo(NewRpgStatus status);
     void Reset();
+    // The bot changed the layer: its status and places stay, creatures and objects of the old layer go.
+    void ForgetMapObjects();
     void SetMoveFarTo(WorldPosition pos);
     std::string ToString();
 };

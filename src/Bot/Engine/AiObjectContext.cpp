@@ -154,6 +154,12 @@ uint32 AiObjectContext::ReleaseItemValues()
         });
 }
 
+void AiObjectContext::HandleLayerChange()
+{
+    valueContexts.ForEach([](UntypedValue* value) { value->ForgetCached(); });
+    actionContexts.ForEach([](Action* action) { action->HandleLayerChange(); });
+}
+
 std::set<std::string> AiObjectContext::GetSupportedStrategies() { return strategyContexts.supports(); }
 
 std::set<std::string> AiObjectContext::GetSupportedActions() { return actionContexts.supports(); }

@@ -291,7 +291,7 @@ public:
         float range = sPlayerbotAIConfig.FollowDistance;
 
         Player* master = GetMaster();
-        if (!master)
+        if (!master || !bot->IsInMap(master))
             return Formation::NullLocation;
 
         float x = master->GetPositionX();
@@ -305,7 +305,7 @@ public:
         for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
         {
             Player* member = gref->GetSource();
-            if (!member || member == master)
+            if (!member || member == master || !bot->IsInMap(member))
                 continue;
 
             if (PlayerbotAI::IsTank(member))

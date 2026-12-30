@@ -12,7 +12,7 @@ std::vector<Item*> ItemsUsefulToGiveValue::Calculate()
 {
     GuidPosition guidP = AI_VALUE(GuidPosition, "rpg target");
 
-    Player* player = guidP.GetPlayer();
+    Player* player = guidP.GetPlayer(bot);
 
     std::vector<Item*> giveItems;
 
