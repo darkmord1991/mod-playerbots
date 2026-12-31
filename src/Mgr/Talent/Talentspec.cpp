@@ -49,12 +49,12 @@ bool TalentSpec::CheckTalentLink(std::string const link, std::ostringstream* out
 uint32 TalentSpec::LeveltoPoints(uint32 level) const
 {
     uint32 talentPointsForLevel = level < 10 ? 0 : level - 9;
-    return uint32(talentPointsForLevel * sWorld->getRate(RATE_TALENT));
+    return uint32(talentPointsForLevel * sWorld->getFloatConfig(RATE_TALENT));
 }
 
 uint32 TalentSpec::PointstoLevel(uint32 points) const
 {
-    return uint32(ceil(points / sWorld->getRate(RATE_TALENT))) + 9;
+    return uint32(ceil(points / sWorld->getFloatConfig(RATE_TALENT))) + 9;
 }
 
 TalentSpec::TalentSpec(uint32 classMask) { GetTalents(classMask); }
