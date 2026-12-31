@@ -9,6 +9,7 @@
 #include "Channel.h"
 #include "Playerbots.h"
 #include "ServerFacade.h"
+#include "World.h"
 
 BroadcastHelper::BroadcastHelper() {}
 

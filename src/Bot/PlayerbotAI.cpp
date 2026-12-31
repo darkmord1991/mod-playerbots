@@ -44,6 +44,7 @@
 #include "MoveSplineInit.h"
 #include "MovementActions.h"
 #include "MovementGenerator.h"
+#include "MoveSpline.h"
 #include "NewRpgStrategy.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"

@@ -10,6 +10,7 @@
 #include "GuildPackets.h"
 #include "Playerbots.h"
 #include "ServerFacade.h"
+#include "World.h"
 
 Player* GuidManageAction::GetPlayer(Event event)
 {

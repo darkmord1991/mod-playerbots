@@ -19,6 +19,7 @@
 #include "RandomItemMgr.h"
 #include "ServerFacade.h"
 #include "StatsWeightCalculator.h"
+#include "World.h"
 
 #include <unordered_set>
 

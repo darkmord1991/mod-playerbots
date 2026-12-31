@@ -8,6 +8,7 @@
 
 #include "MapMgr.h"
 #include "Playerbots.h"
+#include "World.h"
 
 uint8 FreeQuestLogSlotValue::Calculate()
 {

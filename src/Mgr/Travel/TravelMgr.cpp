@@ -32,6 +32,7 @@
 #include "Talentspec.h"
 #include "TransportMgr.h"
 #include "TravelNode.h"
+#include "World.h"
 
 #include <algorithm>
 #include <array>

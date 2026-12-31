@@ -14,6 +14,7 @@
 #include "DCPetWaitValue.h"
 #include "Event.h"
 #include "LastMovementValue.h"
+#include "MoveSpline.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotSpellRepository.h"

@@ -10,6 +10,7 @@
 #include "GuildMgr.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
+#include "World.h"
 
 bool XpGainAction::Execute(Event event)
 {

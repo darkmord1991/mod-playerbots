@@ -13,6 +13,7 @@
 #include "ItemVisitors.h"
 #include "Playerbots.h"
 #include "ServerFacade.h"
+#include "World.h"
 #include <functional>
 
 enum eTalkType
