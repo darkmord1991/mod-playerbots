@@ -13,6 +13,7 @@
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "Queue.h"
 #include "Strategy.h"
 
@@ -272,7 +273,7 @@ bool ReactionEngine::CanUpdateAIReaction() const
     Player* bot = botAI->GetBot();
     return (aiReactionUpdateDelay == 0U) &&
            bot->IsInWorld() &&
-           !bot->IsBeingTeleported();
+           !bot->GetMovementMgr().IsBeingTeleported();
 }
 
 Reaction const* ReactionEngine::GetReaction() const

@@ -43,6 +43,7 @@
 #include "PlayerbotFactory.h"
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "Position.h"
 #include "RaceMgr.h"
 #include "Random.h"
@@ -939,7 +940,7 @@ bool RandomPlayerbotMgr::IsRemovableBot(Player* bot)
         return false;
 
     // In-flight or mid-teleport.
-    if (bot->HasUnitState(UNIT_STATE_IN_FLIGHT) || bot->IsBeingTeleported())
+    if (bot->HasUnitState(UNIT_STATE_IN_FLIGHT) || bot->GetMovementMgr().IsBeingTeleported())
         return false;
 
     // In a battleground, battlefield (Wintergrasp), arena or any of their queues.
@@ -2106,7 +2107,7 @@ bool RandomPlayerbotMgr::LevelTeleportGuard()
 bool RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>& locs, bool hearth, bool guardArrival)
 {
     // ignore when alrdy teleported or not in the world yet.
-    if (bot->IsBeingTeleported() || !bot->IsInWorld())
+    if (bot->GetMovementMgr().IsBeingTeleported() || !bot->IsInWorld())
         return false;
 
     // no teleport / movement update when rooted.
@@ -3109,6 +3110,15 @@ bool RandomPlayerbotMgr::IsSpecPvp(uint32 bot, uint8 cls)
     return !name.empty() && name.find("pvp") != std::string::npos;
 }
 
+bool RandomPlayerbotMgr::IsSpecCat(uint32 bot)
+{
+    uint32 const stored = GetValue(bot, "specNo");
+    if (!stored || stored > MAX_SPECNO)
+        return false;
+
+    return sPlayerbotAIConfig.PremadeSpecName[CLASS_DRUID][stored - 1].starts_with("cat");
+}
+
 uint32 RandomPlayerbotMgr::GetEventValue(uint32 bot, std::string const& event)
 {
     LoadEventCache(bot);
@@ -3519,7 +3529,7 @@ void RandomPlayerbotMgr::ReleaseOrphanGroups()
         {
             Player* member = ref->GetSource();
             if (member && member->GetGroup() == group && IsRandomBot(member) && GetPlayerBot(member->GetGUID()) &&
-                member->IsInWorld() && !member->IsBeingTeleported())
+                member->IsInWorld() && !member->GetMovementMgr().IsBeingTeleported())
                 leaving.push_back(member);
         }
         if (leaving.empty())
@@ -3711,7 +3721,7 @@ void RandomPlayerbotMgr::OnPlayerLogin(Player* player)
         }
 
         player->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-        player->TeleportTo(botPos);
+        player->GetMovementMgr().TeleportTo(botPos);
 
         // player->Relocate(botPos.getX(), botPos.getY(), botPos.getZ(), botPos.getO());
     }

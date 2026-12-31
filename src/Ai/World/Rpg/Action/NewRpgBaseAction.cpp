@@ -32,6 +32,7 @@
 #include "PathGenerator.h"
 #include "PerfMonitor.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotTextMgr.h"
@@ -215,7 +216,7 @@ bool NewRpgBaseAction::TeleportStuckBot(WorldPosition const& dest, std::string c
               dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), dest.GetMapId(), reason, bot->GetZoneId(),
               zone_name);
     bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-    return bot->TeleportTo(dest);
+    return bot->GetMovementMgr().TeleportTo(dest);
 }
 
 bool NewRpgBaseAction::MoveWorldObjectTo(ObjectGuid guid, float distance)

@@ -20,6 +20,7 @@
 #include "PlayerbotOperations.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "ServerFacade.h"
 
 bool InviteToGroupAction::Invite(Player* inviter, Player* player)
@@ -88,7 +89,7 @@ bool InviteNearbyToGroupAction::Execute(Event /*event*/)
         if (player->isDND())
             continue;
 
-        if (player->IsBeingTeleported())
+        if (player->GetMovementMgr().IsBeingTeleported())
             continue;
 
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
@@ -205,7 +206,7 @@ bool InviteGuildToGroupAction::Execute(Event /*event*/)
         if (!PlayerbotAIConfig::Instance().RandomBotInvitePlayer && IsSelfBot(player))
             continue;
 
-        if (player->IsBeingTeleported())
+        if (player->GetMovementMgr().IsBeingTeleported())
             continue;
 
         if (player->GetMapId() != bot->GetMapId() && player->GetLevel() < 30)

@@ -10,6 +10,7 @@
 #include "LFGMgr.h"
 #include "Opcodes.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
 #include "World.h"
@@ -375,7 +376,7 @@ bool LfgJoinAction::isUseful()
         return false;
     }
 
-    if (bot->IsBeingTeleported())
+    if (bot->GetMovementMgr().IsBeingTeleported())
         return false;
 
     if (bot->InBattleground())

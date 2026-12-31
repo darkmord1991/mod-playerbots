@@ -22,6 +22,7 @@
 #include "Log.h"
 #include "Map.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "ScriptMgr.h"
 
 #include <algorithm>
@@ -71,7 +72,7 @@ namespace
             return false;
         if (bot->IsInCombat() || bot->GetGroup())
             return false;
-        if (bot->IsBeingTeleported())
+        if (bot->GetMovementMgr().IsBeingTeleported())
             return false;
         if (bot->InBattleground() || bot->InArena() || bot->InBattlegroundQueue())
             return false;

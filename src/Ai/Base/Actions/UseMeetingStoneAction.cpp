@@ -14,6 +14,7 @@
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "PositionValue.h"
 
 bool UseMeetingStoneAction::Execute(Event event)
@@ -33,7 +34,7 @@ bool UseMeetingStoneAction::Execute(Event event)
     if (!master->GetTarget() && master->GetGroup() != bot->GetGroup())
         return false;
 
-    if (master->IsBeingTeleported())
+    if (master->GetMovementMgr().IsBeingTeleported())
         return false;
 
     if (bot->IsInCombat())
@@ -175,7 +176,7 @@ bool SummonAction::Teleport(Player* summoner, Player* player, bool preserveAuras
         return false;
     }
 
-    if (!summoner->IsBeingTeleported() && !player->IsBeingTeleported())
+    if (!summoner->GetMovementMgr().IsBeingTeleported() && !player->GetMovementMgr().IsBeingTeleported())
     {
         float followAngle = GetFollowAngle();
         for (float angle = followAngle - M_PI; angle <= followAngle + M_PI; angle += M_PI / 4)
@@ -238,7 +239,7 @@ bool SummonAction::Teleport(Player* summoner, Player* player, bool preserveAuras
                     player->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED |
                                                           AURA_INTERRUPT_FLAG_CHANGE_MAP);
                 sMapLayerMgr->Follow(player, summoner);
-                player->TeleportTo(mapId, x, y, z, 0);
+                player->GetMovementMgr().TeleportTo(mapId, x, y, z, 0);
                 if (player->GetPet())
                     player->GetPet()->NearTeleportTo(x, y, z, player->GetOrientation());
                 if (player->GetGuardianPet())

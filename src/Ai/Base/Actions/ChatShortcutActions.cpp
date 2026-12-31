@@ -9,6 +9,7 @@
 #include "Formations.h"
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "PositionValue.h"
 #include "TravelAction.h"
 
@@ -67,6 +68,8 @@ bool FollowChatShortcutAction::Execute(Event /*event*/)
     pos.Reset();
     posMap["stay"] = pos;
 
+    AI_VALUE(LastMovement&, "last movement").FollowHoldUntil = 0;
+
     if (bot->IsInCombat())
     {
         Formation* formation = AI_VALUE(Formation*, "formation");
@@ -109,7 +112,8 @@ bool FollowChatShortcutAction::Execute(Event /*event*/)
             botAI->TellMaster("You are too far away from me! I will there soon.");
 
         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-        bot->TeleportTo(master->GetMapId(), master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(),
+        bot->GetMovementMgr().TeleportTo(master->GetMapId(), master->GetPositionX(), master->GetPositionY(),
+            master->GetPositionZ(),
     master->GetOrientation()); return true;
     }
     */

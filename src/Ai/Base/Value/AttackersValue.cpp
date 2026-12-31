@@ -9,6 +9,7 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "ReputationMgr.h"
 #include "ServerFacade.h"
 
@@ -92,7 +93,7 @@ struct AddGuardiansHelper
 
 void AttackersValue::AddAttackersOf(Player* player, std::unordered_set<Unit*>& targets)
 {
-    if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+    if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
         return;
 
     for (auto const& [guid, ref] : player->GetThreatMgr().GetThreatenedByMeList())

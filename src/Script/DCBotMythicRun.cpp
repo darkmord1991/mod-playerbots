@@ -29,6 +29,7 @@
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotMgr.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "Position.h"
 #include "Random.h"
 #include "RandomPlayerbotMgr.h"
@@ -887,7 +888,7 @@ namespace
         if (!bot->GetSession() || bot->GetSession()->PlayerLogout())
             return false;
 
-        if (bot->IsInCombat() || bot->GetGroup() || bot->IsBeingTeleported() || bot->IsInFlight())
+        if (bot->IsInCombat() || bot->GetGroup() || bot->GetMovementMgr().IsBeingTeleported() || bot->IsInFlight())
             return false;
 
         if (bot->InBattleground() || bot->InArena() || bot->InBattlegroundQueue())
@@ -1021,7 +1022,7 @@ namespace
     void SendHome(Player* bot, Member const& member)
     {
         if (bot->GetMapId() != member.origin.GetMapId() || (bot->FindMap() && bot->FindMap()->Instanceable()))
-            bot->TeleportTo(member.origin);
+            bot->GetMovementMgr().TeleportTo(member.origin);
     }
 
     // A member that could not be sent home at teardown goes once it has arrived, unless a new run took it.
@@ -1033,7 +1034,7 @@ namespace
             if (!bot || DCBotMythicRun::IsManaged(member.guid))
                 return true;
 
-            if (bot->IsBeingTeleported())
+            if (bot->GetMovementMgr().IsBeingTeleported())
                 return false;
 
             SendHome(bot, member);
@@ -1121,7 +1122,7 @@ namespace
                 bot->SpawnCorpseBones();
             }
 
-            if (bot->IsBeingTeleported())
+            if (bot->GetMovementMgr().IsBeingTeleported())
                 sSendHome.push_back(member);
             else
                 SendHome(bot, member);
@@ -1162,7 +1163,7 @@ namespace
 
     bool InRunInstance(Run const& run, Player* bot)
     {
-        return !bot->IsBeingTeleported() && bot->GetMapId() == run.spec.mapId
+        return !bot->GetMovementMgr().IsBeingTeleported() && bot->GetMapId() == run.spec.mapId
             && bot->GetInstanceId() == run.instanceId;
     }
 
@@ -1206,13 +1207,14 @@ namespace
             for (size_t i = 1; i < bots.size(); ++i)
             {
                 Player* bot = bots[i];
-                if (!bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInCombat())
+                if (!bot->IsAlive() || bot->GetMovementMgr().IsBeingTeleported() || bot->IsInCombat())
                     continue;
 
                 if (InRunInstance(run, bot) && bot->GetExactDist(tank) <= cfg.regroupDistance)
                     continue;
 
-                bot->TeleportTo(run.spec.mapId, tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
+                bot->GetMovementMgr().TeleportTo(run.spec.mapId, tank->GetPositionX(), tank->GetPositionY(),
+                    tank->GetPositionZ(),
                     tank->GetOrientation());
                 ++moved;
             }
@@ -1254,7 +1256,7 @@ namespace
     std::string AdvanceEnteringLeader(Run& run, std::vector<Player*> const& bots, Config const& cfg)
     {
         Player* tank = bots.front();
-        if (!tank->IsBeingTeleported())
+        if (!tank->GetMovementMgr().IsBeingTeleported())
         {
             Map* map = tank->FindMap();
             if (map && map->GetId() == run.spec.mapId && map->IsDungeon())
@@ -1265,7 +1267,7 @@ namespace
                 // rather than each opening a copy of their own.
                 for (size_t i = 1; i < bots.size(); ++i)
                 {
-                    if (!bots[i]->TeleportTo(run.spec.entrance))
+                    if (!bots[i]->GetMovementMgr().TeleportTo(run.spec.entrance))
                     {
                         return Acore::StringFormat("{} could not enter the dungeon (entry requirement, instance "
                             "limit or lockout?)", bots[i]->GetName());
@@ -1288,7 +1290,7 @@ namespace
         bool allInside = true;
         for (Player* bot : bots)
         {
-            Map* map = bot->IsBeingTeleported() ? nullptr : bot->FindMap();
+            Map* map = bot->GetMovementMgr().IsBeingTeleported() ? nullptr : bot->FindMap();
             if (!map || map->GetId() != run.spec.mapId)
             {
                 allInside = false;
@@ -1621,7 +1623,7 @@ namespace
 
         for (Player* bot : bots)
         {
-            if (bot->IsBeingTeleported())
+            if (bot->GetMovementMgr().IsBeingTeleported())
                 continue;
 
             if (bot->IsAlive() && InRunInstance(run, bot))
@@ -1634,7 +1636,7 @@ namespace
                 bot->SpawnCorpseBones();
             }
 
-            bot->TeleportTo(regroup);
+            bot->GetMovementMgr().TeleportTo(regroup);
         }
 
         return "";
@@ -1812,7 +1814,7 @@ namespace
             {
                 // Mid-teleport a bot is briefly out of the world; only a missing session means
                 // it is really gone.
-                if (bot && bot->IsBeingTeleported())
+                if (bot && bot->GetMovementMgr().IsBeingTeleported())
                 {
                     bots.push_back(bot);
                     continue;
@@ -1968,7 +1970,7 @@ namespace
             clear ? ", cleared by mod-dungeon-clear" : "");
         LOG_INFO("playerbots.mplus", "{}", message);
 
-        if (!tank->TeleportTo(spec.entrance))
+        if (!tank->GetMovementMgr().TeleportTo(spec.entrance))
         {
             message = Acore::StringFormat("{} could not enter the dungeon (entry requirement, instance limit or "
                 "lockout?)", run.members.front().name);

@@ -20,6 +20,7 @@
 #include "PlayerbotOperations.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "PositionValue.h"
 #include "RandomPlayerbotFactory.h"
 
@@ -255,7 +256,8 @@ bool BGJoinAction::gatherArenaTeam(ArenaType type)
         memberBotAI->Reset();
         member->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
         sMapLayerMgr->Follow(member, bot);
-        member->TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 0);
+        member->GetMovementMgr().TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+            bot->GetPositionZ(), 0);
 
         LOG_INFO("playerbots", "Bot {} <{}>: Member of <{}>", member->GetGUID().ToString().c_str(),
                  member->GetName().c_str(), arenateam->GetName().c_str());
@@ -462,7 +464,7 @@ bool BGJoinAction::isUseful()
 bool BGJoinAction::JoinQueue(uint32 type)
 {
     // ignore if player is already in BG, is logging out, or already being teleport
-    if (!bot || (!bot->IsInWorld() && !bot->IsBeingTeleported()) || bot->InBattleground())
+    if (!bot || (!bot->IsInWorld() && !bot->GetMovementMgr().IsBeingTeleported()) || bot->InBattleground())
         return false;
 
     // get BG TypeId
@@ -1150,7 +1152,7 @@ bool BGStatusAction::Execute(Event event)
 
 bool BGStatusCheckAction::Execute(Event /*event*/)
 {
-    if (bot->IsBeingTeleported())
+    if (bot->GetMovementMgr().IsBeingTeleported())
         return false;
 
     WorldPacket packet(CMSG_BATTLEFIELD_STATUS);

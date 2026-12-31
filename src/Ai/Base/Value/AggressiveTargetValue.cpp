@@ -6,6 +6,7 @@
 
 #include "AggressiveTargetValue.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
 
@@ -13,7 +14,8 @@ Unit* AggressiveTargetValue::Calculate()
 {
     Player* master = GetMaster();
 
-    if (master && (master == bot || master->GetMapId() != bot->GetMapId() || master->IsBeingTeleported() ||
+    if (master && (master == bot || master->GetMapId() != bot->GetMapId() ||
+                   master->GetMovementMgr().IsBeingTeleported() ||
                    !GET_PLAYERBOT_AI(master)))
         master = nullptr;
 

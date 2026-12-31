@@ -46,6 +46,7 @@
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotRepository.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "Position.h"
 #include "PositionValue.h"
 #include "Random.h"
@@ -1568,6 +1569,10 @@ bool MovementAction::MoveAway(Unit* target, float distance, bool backwards, Retr
                 SnapFleeSpotToNavMesh(bot, target, dx, dy, dz);
         }
 
+        // MoveTo refuses a repeat of the current destination, which would turn the bot to the next angle.
+        if (bot->isMoving() && IsDuplicateMove(dx, dy, dz))
+            return true;
+
         return MoveTo(target->GetMapId(), dx, dy, dz, false, false, true, exact, MovementPriority::MOVEMENT_COMBAT,
                       false, backwards);
     };
@@ -2323,7 +2328,9 @@ bool MovementAction::StepOutOfArea(Position const& centre, float radius, std::ve
         if (spot.GetExactDist(centre) < radius || !fits(spot))
             continue;
 
-        if (MoveTo(bot->GetMapId(), x, y, z, false, false, true, false, MovementPriority::MOVEMENT_COMBAT))
+        // MoveTo refuses a repeat of the current destination, which would turn the bot to the next spot.
+        if ((bot->isMoving() && IsDuplicateMove(x, y, z)) ||
+            MoveTo(bot->GetMapId(), x, y, z, false, false, true, false, MovementPriority::MOVEMENT_COMBAT))
         {
             RecordFlee(centre, radius, bot->GetAngle(&spot));
             return true;
@@ -2807,7 +2814,7 @@ bool SetFacingTargetAction::isUseful() { return !AI_VALUE2(bool, "facing", "curr
 bool SetFacingTargetAction::isPossible()
 {
     if (bot->isFrozen() || bot->IsPolymorphed() || (bot->isDead() && !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST)) ||
-        bot->IsBeingTeleported() || bot->HasConfuseAura() || bot->IsCharmed() || bot->HasStunAura() ||
+        bot->GetMovementMgr().IsBeingTeleported() || bot->HasConfuseAura() || bot->IsCharmed() || bot->HasStunAura() ||
         bot->IsInFlight() || bot->HasUnitState(UNIT_STATE_LOST_CONTROL))
         return false;
 
@@ -3432,7 +3439,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
             if (hasNext)
             {
                 PathNodePoint const& dst = path[1];
-                return bot->TeleportTo(dst.point.GetMapId(),
+                return bot->GetMovementMgr().TeleportTo(dst.point.GetMapId(),
                                        dst.point.GetPositionX(),
                                        dst.point.GetPositionY(),
                                        dst.point.GetPositionZ(),
@@ -3737,7 +3744,8 @@ MovementAction::TransportStep MovementAction::BoardTransport(Transport* transpor
             bot->StopMovingOnCurrentPos();
 
             if (IsSelfBot(bot))
-                bot->TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                bot->GetMovementMgr().TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+                                bot->GetPositionZ(),
                                 bot->GetOrientation(), TELE_TO_NOT_LEAVE_TRANSPORT);
 
             EmitDebugMove("Transport:board", "deck", bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
@@ -3824,7 +3832,8 @@ MovementAction::TransportStep MovementAction::BoardLift(uint32 entry)
         bot->StopMovingOnCurrentPos();
 
         if (IsSelfBot(bot))
-            bot->TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+            bot->GetMovementMgr().TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+                            bot->GetPositionZ(),
                             bot->GetOrientation(), TELE_TO_NOT_LEAVE_TRANSPORT);
 
         AI_VALUE(LastMovement&, "last movement").rideBoardedAt = WorldPosition(bot);
@@ -3943,7 +3952,8 @@ bool MovementAction::LeaveLiftShaft(WorldPosition const& liftStop, uint32 entry,
     liftRescueMs = std::max<uint32>(1, now);
     botAI->FocusOnLift();
     bot->StopMovingOnCurrentPos();
-    bot->TeleportTo(spot.GetMapId(), spot.GetPositionX(), spot.GetPositionY(), spot.GetPositionZ() + 0.5f,
+    bot->GetMovementMgr().TeleportTo(spot.GetMapId(), spot.GetPositionX(), spot.GetPositionY(),
+                    spot.GetPositionZ() + 0.5f,
                     bot->GetOrientation());
     return true;
 }
@@ -3976,7 +3986,8 @@ MovementAction::TransportStep MovementAction::LeaveTransport(Transport* transpor
         bot->StopMovingOnCurrentPos();
 
         if (IsSelfBot(bot))
-            bot->TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+            bot->GetMovementMgr().TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+                            bot->GetPositionZ(),
                             bot->GetOrientation());
 
         return TransportStep::Done;
@@ -4487,7 +4498,7 @@ bool MovementAction::DispatchMovement(TravelPath path, [[maybe_unused]] WorldPos
                           tail.GetPositionX(), tail.GetPositionY(), tail.GetPositionZ());
 
             WorldPosition botPos(bot);
-            bool const teleOk = bot->TeleportTo(bot->GetMapId(),
+            bool const teleOk = bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
                                                 tail.GetPositionX(), tail.GetPositionY(),
                                                 tail.GetPositionZ(),
                                                 botPos.getAngleTo(tail));

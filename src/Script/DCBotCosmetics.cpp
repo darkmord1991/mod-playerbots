@@ -48,6 +48,7 @@
 #include "ObjectMgr.h"
 #include "Pet.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
 #include "SpellInfo.h"
@@ -463,7 +464,7 @@ namespace
     bool SummonCompanion(Player* bot)
     {
         // Do not push a summon into a half-applied map change.
-        if (!bot->IsInWorld() || bot->IsBeingTeleported() || !bot->IsAlive() || bot->IsInCombat())
+        if (!bot->IsInWorld() || bot->GetMovementMgr().IsBeingTeleported() || !bot->IsAlive() || bot->IsInCombat())
             return false;
 
         // A companion that appears in the air or on a moving ship is left behind.

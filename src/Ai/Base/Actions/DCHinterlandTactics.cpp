@@ -13,6 +13,7 @@
 #include "Event.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "PositionValue.h"
 
 namespace
@@ -109,7 +110,7 @@ bool DCHinterlandTacticsAction::isUseful()
 
     // Nothing to steer while the bot is dead, mid-teleport, or already busy
     // fighting -- the combat engine owns movement then.
-    if (bot->isDead() || bot->IsBeingTeleported() || bot->IsInCombat())
+    if (bot->isDead() || bot->GetMovementMgr().IsBeingTeleported() || bot->IsInCombat())
         return false;
 
     return true;

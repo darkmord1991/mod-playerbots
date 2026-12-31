@@ -9,6 +9,7 @@
 #include "DCQuestTalk.h"
 #include "NewRpgInfo.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "ReputationMgr.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
@@ -99,7 +100,8 @@ Unit* GrindTargetValue::FindTargetForGrinding(uint32 assistCount)
     Group* group = bot->GetGroup();
     Player* master = GetMaster();
 
-    if (master && (master == bot || master->GetMapId() != bot->GetMapId() || master->IsBeingTeleported() ||
+    if (master && (master == bot || master->GetMapId() != bot->GetMapId() ||
+                   master->GetMovementMgr().IsBeingTeleported() ||
                    !GET_PLAYERBOT_AI(master)))
         master = nullptr;
 

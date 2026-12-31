@@ -30,6 +30,7 @@
 #include "PlayerbotTextMgr.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "RandomPlayerbotMgr.h"
 #include "SharedDefines.h"
 #include "WorldSession.h"
@@ -96,8 +97,7 @@ void PlayerbotHolder::AddPlayerBot(ObjectGuid playerGuid, uint32 masterAccountId
         return;
 
     // has bot already been added?
-    Player* bot = ObjectAccessor::FindConnectedPlayer(playerGuid);
-    if (bot && bot->IsInWorld())
+    if (ObjectAccessor::FindConnectedPlayer(playerGuid))
         return;
 
     uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(playerGuid);
@@ -172,6 +172,15 @@ void PlayerbotHolder::AddPlayerBot(ObjectGuid playerGuid, uint32 masterAccountId
             {
                 PlayerbotLoginQueryHolder const& holder = static_cast<PlayerbotLoginQueryHolder const&>(queryHolder);
                 uint32 masterAccountId = holder.GetMasterAccountId();
+
+                // check again, the character can come online while its data loads
+                WorldSession* ownSession = sWorldSessionMgr->FindSession(holder.GetAccountId());
+                if (ObjectAccessor::FindConnectedPlayer(holder.GetGuid()) ||
+                    (ownSession && ownSession->PlayerLoading()))
+                {
+                    AbandonPendingLogin(holder.GetGuid());
+                    return;
+                }
 
                 if (masterAccountId)
                 {
@@ -302,7 +311,7 @@ void PlayerbotHolder::UpdateSessions()
     {
         // Nothing else drives a headless session's async query, transaction and holder callbacks
         bot->GetSession()->ProcessQueryCallbacks();
-        if (bot->IsBeingTeleported())
+        if (bot->GetMovementMgr().IsBeingTeleported())
         {
             PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
             if (botAI)
@@ -443,10 +452,6 @@ void PlayerbotHolder::LogoutPlayerBot(ObjectGuid guid)
         PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
         if (!botAI)
             return;
-
-        // Queue group cleanup operation for world thread
-        auto cleanupOp = std::make_unique<BotLogoutGroupCleanupOperation>(guid);
-        PlayerbotWorldThreadProcessor::instance().QueueOperation(std::move(cleanupOp));
 
         LOG_DEBUG("playerbots", "Bot {} logging out", bot->GetName().c_str());
 
@@ -809,7 +814,7 @@ std::string const PlayerbotHolder::ProcessBotCommand(std::string const cmd, Obje
 
     if (cmd == "add" || cmd == "addaccount" || cmd == "login")
     {
-        if (ObjectAccessor::FindPlayer(guid))
+        if (ObjectAccessor::FindConnectedPlayer(guid))
             return "player already logged in";
 
         // For addaccount command, verify it's an account name

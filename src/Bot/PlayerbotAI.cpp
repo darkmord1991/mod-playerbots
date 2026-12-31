@@ -56,6 +56,7 @@
 #include "PlayerbotTextMgr.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "RaceMgr.h"
 #include "PositionValue.h"
 #include "RBAC.h"
@@ -549,7 +550,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         nextAICheckDelay = 0;
 
     // Early return if bot is in invalid state
-    if (!bot || !bot->GetSession() || !bot->IsInWorld() || bot->IsBeingTeleported() ||
+    if (!bot || !bot->GetSession() || !bot->IsInWorld() || bot->GetMovementMgr().IsBeingTeleported() ||
         bot->GetSession()->IsLoggingOut() || bot->IsDuringRemoveFromWorld())
         return;
 
@@ -563,7 +564,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // against it) blocks LFG teleports. Unit::IsFalling() is the flag test, so real falls keep theirs.
     ClearStaleFall(bot);
     if (!bot->Unit::IsFalling())
-        bot->SetFallInformation(0, bot->GetPositionZ());
+        bot->GetMovementMgr().SetFallInformation(0, bot->GetPositionZ());
 
     // Handle cheat options (set bot health and power if cheats are enabled)
     if (bot->IsAlive() &&
@@ -920,7 +921,7 @@ void PlayerbotAI::UpdateAIInternal([[maybe_unused]] uint32 elapsed, bool minimal
     if (!bot || !bot->GetSession())
         return;
 
-    if (!bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsDuringRemoveFromWorld())
+    if (!bot->IsInWorld() || bot->GetMovementMgr().IsBeingTeleported() || bot->IsDuringRemoveFromWorld())
         return;
 
     if (!bot->GetMap())
@@ -1242,7 +1243,7 @@ void PlayerbotAI::HandleCommand(uint32 type, std::string const& text, Player& fr
 
 void PlayerbotAI::TeleportTo(WorldLocation loc, bool resetAI)
 {
-    if (!bot || bot->IsBeingTeleported() || !bot->IsInWorld())
+    if (!bot || bot->GetMovementMgr().IsBeingTeleported() || !bot->IsInWorld())
         return;
 
     bot->GetMotionMaster()->Clear();
@@ -1251,7 +1252,8 @@ void PlayerbotAI::TeleportTo(WorldLocation loc, bool resetAI)
     else
         bot->CastStop();
     bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-    bot->TeleportTo(loc.GetMapId(), loc.GetPositionX(), loc.GetPositionY(), loc.GetPositionZ(), loc.GetOrientation());
+    bot->GetMovementMgr().TeleportTo(loc.GetMapId(), loc.GetPositionX(), loc.GetPositionY(), loc.GetPositionZ(),
+        loc.GetOrientation());
     bot->SendMovementFlagUpdate();
 }
 
@@ -1269,7 +1271,7 @@ void PlayerbotAI::HandleTeleportAck()
      * Player may NOT be in world or grid here.
      * Handle this FIRST.
      */
-    if (bot->IsBeingTeleportedFar())
+    if (bot->GetMovementMgr().IsBeingTeleportedFar())
     {
         bot->GetSession()->HandleMoveWorldportAck();
 
@@ -1306,7 +1308,7 @@ void PlayerbotAI::HandleTeleportAck()
      * NEAR TELEPORT (same map / instance)
      * Player MUST be in world (and in grid).
      */
-    if (bot->IsBeingTeleportedNear())
+    if (bot->GetMovementMgr().IsBeingTeleportedNear())
     {
         if (!bot->IsInWorld())
             return;
@@ -2104,7 +2106,8 @@ void PlayerbotAI::DoNextAction(bool min)
 {
     // Only far teleports of the master pause its bots. Blink, Killing Spree, and similar spells cause near teleports,
     // which must not pause them.
-    if (!bot->IsInWorld() || bot->IsBeingTeleported() || (GetMaster() && GetMaster()->IsBeingTeleportedFar()))
+    if (!bot->IsInWorld() || bot->GetMovementMgr().IsBeingTeleported() || (GetMaster() &&
+        GetMaster()->GetMovementMgr().IsBeingTeleportedFar()))
     {
         SetNextCheckDelay(sPlayerbotAIConfig.GlobalCoolDown);
         return;
@@ -2330,7 +2333,8 @@ bool ClearStaleMoving(Player* bot, bool logIt)
 {
     uint32 const flags = bot->GetUnitMovementFlags();
     uint32 const stale = flags & MOVEMENTFLAG_MASK_MOVING;
-    if (!stale || bot->IsInFlight() || bot->GetTransport() || bot->GetVehicle() || bot->IsBeingTeleported() ||
+    if (!stale || bot->IsInFlight() || bot->GetTransport() || bot->GetVehicle() ||
+        bot->GetMovementMgr().IsBeingTeleported() ||
         bot->IsRooted() || bot->IsCharmed() || bot->isPossessed() ||
         (bot->movespline->Initialized() && !bot->movespline->Finalized()))
         return false;
@@ -2377,7 +2381,7 @@ public:
     {
         Player* bot = ObjectAccessor::FindPlayer(_botGuid);
         PlayerbotAI* botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
-        if (!botAI || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsInCombat())
+        if (!botAI || !bot->IsInWorld() || bot->GetMovementMgr().IsBeingTeleported() || bot->IsInCombat())
             return false;
 
         if (Group* group = bot->GetGroup())
@@ -2451,7 +2455,7 @@ void StrandedHourlyLine()
 bool IsLeftToItself(Player* bot)
 {
     return sRandomPlayerbotMgr.IsRandomBot(bot) && bot->IsAlive() && !bot->InBattleground() && !bot->InArena() &&
-           !bot->IsInFlight() && !bot->IsBeingTeleported() && !bot->GetMap()->Instanceable() &&
+           !bot->IsInFlight() && !bot->GetMovementMgr().IsBeingTeleported() && !bot->GetMap()->Instanceable() &&
            !DCBotMythicRun::IsManaged(bot->GetGUID());
 }
 
@@ -2813,7 +2817,7 @@ void PlayerbotAI::DropToFloorIfHanging()
 
     // In a taxi, on a transport or vehicle, in water, or kept up on purpose (flying, levitation, hover)
     if (!bot->IsAlive() || bot->IsInFlight() || bot->GetTransport() || bot->GetVehicle() || bot->IsInWater() ||
-        bot->IsBeingTeleported() || bot->HasAuraType(SPELL_AURA_FLY) ||
+        bot->GetMovementMgr().IsBeingTeleported() || bot->HasAuraType(SPELL_AURA_FLY) ||
         bot->HasAuraType(SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED) || bot->HasAuraType(SPELL_AURA_HOVER) ||
         bot->HasUnitMovementFlag(MOVEMENTFLAG_HOVER))
         return;
@@ -3612,8 +3616,10 @@ bool PlayerbotAI::IsTank(Player* player, bool bySpec)
             }
             break;
         case CLASS_DRUID:
-            if (tab == DRUID_TAB_FERAL && (player->GetShapeshiftForm() == FORM_BEAR ||
-                                           player->GetShapeshiftForm() == FORM_DIREBEAR || player->HasAura(16931)))
+            if (tab == DRUID_TAB_FERAL &&
+                (player->GetShapeshiftForm() == FORM_BEAR || player->GetShapeshiftForm() == FORM_DIREBEAR ||
+                 player->HasAura(16931)) &&
+                !AiFactory::IsCatWithoutCatForm(player))
             {
                 return true;
             }
@@ -4420,7 +4426,7 @@ bool PlayerbotAI::TellError(std::string const text, PlayerbotSecurityLevel secur
 bool PlayerbotAI::IsTellAllowed(PlayerbotSecurityLevel securityLevel)
 {
     Player* master = GetMaster();
-    if (!master || master->IsBeingTeleported())
+    if (!master || master->GetMovementMgr().IsBeingTeleported())
         return false;
 
     if (!GetSecurity()->CheckLevelFor(securityLevel, true, master))
@@ -6015,7 +6021,7 @@ bool PlayerbotAI::HasPlayerNearby(float range)
 bool PlayerbotAI::AllowActive(ActivityType activityType)
 {
     // bot is in an invalid state, not safe to process
-    if (!bot || !bot->GetSession() || !bot->IsInWorld() || bot->IsBeingTeleported() ||
+    if (!bot || !bot->GetSession() || !bot->IsInWorld() || bot->GetMovementMgr().IsBeingTeleported() ||
         bot->GetSession()->IsLoggingOut() || bot->IsDuringRemoveFromWorld())
         return false;
 
@@ -7693,7 +7699,7 @@ bool PlayerbotAI::CanMove()
 
     // Traveling state: taxi flight and being teleported (relatively rare)
     if (bot->IsInFlight() || bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FLIGHT_MOTION_TYPE ||
-        bot->IsBeingTeleported())
+        bot->GetMovementMgr().IsBeingTeleported())
         return false;
 
     // Vehicle state: is in the vehicle and can control it (rare, content-specific)
@@ -8048,12 +8054,12 @@ uint8 PlayerbotAI::FindEquipSlot(ItemTemplate const* proto, uint32 slot, bool sw
 bool PlayerbotAI::IsSafe(Player* player)
 {
     return player && player->GetMapId() == bot->GetMapId() && player->GetInstanceId() == bot->GetInstanceId() &&
-           !player->IsBeingTeleported();
+           !player->GetMovementMgr().IsBeingTeleported();
 }
 bool PlayerbotAI::IsSafe(WorldObject* obj)
 {
     return obj && obj->GetMapId() == bot->GetMapId() && obj->GetInstanceId() == bot->GetInstanceId() &&
-           (!obj->IsPlayer() || !((Player*)obj)->IsBeingTeleported());
+           (!obj->IsPlayer() || !((Player*)obj)->GetMovementMgr().IsBeingTeleported());
 }
 ChatChannelSource PlayerbotAI::GetChatChannelSource(Player* bot, uint32 type, std::string channelName)
 {

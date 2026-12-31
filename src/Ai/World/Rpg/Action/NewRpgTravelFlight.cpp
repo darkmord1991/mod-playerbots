@@ -14,6 +14,7 @@
 #include "ObjectDefines.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
+#include "PlayerMovementMgr.h"
 #include "WaypointMovementGenerator.h"
 #include <vector>
 
@@ -77,7 +78,7 @@ bool NewRpgTravelFlightAction::Execute(Event /*event*/)
 
 void NewRpgTravelFlightAction::ContinueCrossMapTaxi()
 {
-    if (bot->IsBeingTeleported())
+    if (bot->GetMovementMgr().IsBeingTeleported())
         return;
 
     if (!bot->movespline->Finalized())
@@ -112,5 +113,6 @@ void NewRpgTravelFlightAction::ContinueCrossMapTaxi()
     TaxiPathNodeEntry const* node = flight->GetPath()[flight->GetCurrentNode()];
     flight->SkipCurrentNode();
 
-    bot->TeleportTo(nextNode->map_id, node->x, node->y, node->z, bot->GetOrientation(), TELE_TO_NOT_LEAVE_TAXI);
+    bot->GetMovementMgr().TeleportTo(nextNode->map_id, node->x, node->y, node->z, bot->GetOrientation(),
+        TELE_TO_NOT_LEAVE_TAXI);
 }

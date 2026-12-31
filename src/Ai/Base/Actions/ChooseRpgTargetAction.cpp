@@ -11,6 +11,7 @@
 #include "Formations.h"
 #include "GuildCreateActions.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "PossibleRpgTargetsValue.h"
 #include "RpgSubActions.h"
 #include "ServerFacade.h"
@@ -114,7 +115,7 @@ bool ChooseRpgTargetAction::Execute(Event /*event*/)
 {
     Player* master = botAI->GetMaster();
     GuidPosition masterRpgTarget;
-    if (master && master != bot && GET_PLAYERBOT_AI(master) && master->GetMapId() == bot->GetMapId() && !master->IsBeingTeleported())
+    if (master && master != bot && GET_PLAYERBOT_AI(master) && master->GetMapId() == bot->GetMapId() && !master->GetMovementMgr().IsBeingTeleported())
     {
         Player* player = master;
         masterRpgTarget = PAI_VALUE(GuidPosition, "rpg target");

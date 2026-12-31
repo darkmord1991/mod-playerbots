@@ -11,6 +11,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "Timer.h"
 
 #include <algorithm>
@@ -78,7 +79,7 @@ namespace
 
 bool DCMythicAdvanceAction::isUseful()
 {
-    return bot->IsAlive() && !bot->IsInCombat() && !bot->IsBeingTeleported()
+    return bot->IsAlive() && !bot->IsInCombat() && !bot->GetMovementMgr().IsBeingTeleported()
         && DCBotMythicRun::IsLeadingRunningRun(bot->GetGUID());
 }
 
@@ -122,7 +123,7 @@ bool DCMythicAdvanceAction::IsGroupReady(DCBotMythicRun::Config const& cfg)
         if (!member)
             continue;
 
-        if (!member->IsAlive() || member->IsBeingTeleported())
+        if (!member->IsAlive() || member->GetMovementMgr().IsBeingTeleported())
             return false;
 
         if (member->GetMapId() != bot->GetMapId() || member->GetInstanceId() != bot->GetInstanceId())

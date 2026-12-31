@@ -13,6 +13,7 @@
 #include "Map.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "RandomPlayerbotMgr.h"
 #include "Timer.h"
 
@@ -255,7 +256,7 @@ bool DCHelpRequests::CanFlee(Player* bot)
 bool DCHelpRequests::CanHelp(Player* bot)
 {
     return sPlayerbotAIConfig.DCCallForHelp && sStored.load(std::memory_order_relaxed) && !bot->IsInCombat() &&
-           IsSoloOpenWorldRandomBot(bot) && !bot->IsInFlight() && !bot->IsBeingTeleported() &&
+           IsSoloOpenWorldRandomBot(bot) && !bot->IsInFlight() && !bot->GetMovementMgr().IsBeingTeleported() &&
            bot->GetHealthPct() >= MIN_HELPER_HEALTH_PCT;
 }
 

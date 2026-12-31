@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <set>
 
+#include <set>
+
 #define MAX_LOOT_OBJECT_COUNT 200
 
 constexpr uint8 MAX_LOOT_RETRY_ATTEMPTS = 5;

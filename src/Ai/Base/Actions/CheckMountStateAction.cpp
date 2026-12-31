@@ -18,6 +18,7 @@
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotSpellRepository.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "ServerFacade.h"
 #include "SpellAuraEffects.h"
 #include "TravelAction.h"
@@ -412,11 +413,11 @@ void CheckMountStateAction::CompleteDismount(Player* bot)
     bot->GetMotionMaster()->MoveFall();
     MovementInfo fallInfo = bot->m_movementInfo;
     // Need to set the start of the fall, otherwise the fall may start from too high of a Z and kill the bot.
-    bot->SetFallInformation(0, startZ);
+    bot->GetMovementMgr().SetFallInformation(0, startZ);
     fallInfo.pos.Relocate(x, y, groundZ);
-    bot->HandleFall(fallInfo);
+    bot->GetMovementMgr().HandleFall(fallInfo);
     // Re-anchor at the ground: Player::IsFalling() compares standing Z to this, so startZ reads as a fall.
-    bot->SetFallInformation(0, groundZ);
+    bot->GetMovementMgr().SetFallInformation(0, groundZ);
     bot->RemoveUnitMovementFlag(MOVEMENTFLAG_FALLING | MOVEMENTFLAG_FALLING_FAR);
 }
 

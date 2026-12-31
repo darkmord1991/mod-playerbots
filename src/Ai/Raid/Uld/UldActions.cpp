@@ -16,6 +16,7 @@
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
+#include "PlayerMovementMgr.h"
 #include "Position.h"
 #include "RtiTargetValue.h"
 #include "RtiValue.h"
@@ -1296,7 +1297,7 @@ bool KologarnMarkDpsTargetAction::Execute(Event /*event*/)
 
 bool KologarnFallFromFloorAction::Execute(Event /*event*/)
 {
-    return bot->TeleportTo(bot->GetMapId(), ULDUAR_KOLOGARN_RESTORE_POSITION.GetPositionX(),
+    return bot->GetMovementMgr().TeleportTo(bot->GetMapId(), ULDUAR_KOLOGARN_RESTORE_POSITION.GetPositionX(),
                            ULDUAR_KOLOGARN_RESTORE_POSITION.GetPositionY(),
                            ULDUAR_KOLOGARN_RESTORE_POSITION.GetPositionZ(),
                            ULDUAR_KOLOGARN_RESTORE_POSITION.GetOrientation());
@@ -1340,14 +1341,16 @@ bool KologarnEyebeamAction::Execute(Event /*event*/)
     KologarnEyebeamTrigger kologarnEyebeamTrigger(botAI);
     if (runToLeftSide)
     {
-        teleportedToPoint = bot->TeleportTo(bot->GetMapId(), ULDUAR_KOLOGARN_EYEBEAM_LEFT_POSITION.GetPositionX(),
+        teleportedToPoint = bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                                            ULDUAR_KOLOGARN_EYEBEAM_LEFT_POSITION.GetPositionX(),
                                             ULDUAR_KOLOGARN_EYEBEAM_LEFT_POSITION.GetPositionY(),
                                             ULDUAR_KOLOGARN_EYEBEAM_LEFT_POSITION.GetPositionZ(),
                                             ULDUAR_KOLOGARN_EYEBEAM_LEFT_POSITION.GetOrientation());
     }
     else
     {
-        teleportedToPoint = bot->TeleportTo(bot->GetMapId(), ULDUAR_KOLOGARN_EYEBEAM_RIGHT_POSITION.GetPositionX(),
+        teleportedToPoint = bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                                            ULDUAR_KOLOGARN_EYEBEAM_RIGHT_POSITION.GetPositionX(),
                                             ULDUAR_KOLOGARN_EYEBEAM_RIGHT_POSITION.GetPositionY(),
                                             ULDUAR_KOLOGARN_EYEBEAM_RIGHT_POSITION.GetPositionZ(),
                                             ULDUAR_KOLOGARN_EYEBEAM_RIGHT_POSITION.GetOrientation());
@@ -1408,7 +1411,8 @@ bool AuriayaFallFromFloorAction::Execute(Event /*event*/)
     if (!master)
         return false;
 
-    return bot->TeleportTo(bot->GetMapId(), master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(),
+    return bot->GetMovementMgr().TeleportTo(bot->GetMapId(), master->GetPositionX(), master->GetPositionY(),
+                           master->GetPositionZ(),
                            master->GetOrientation());
 }
 
@@ -2005,7 +2009,8 @@ bool ThorimFallFromFloorAction::Execute(Event /*event*/)
     if (!master)
         return false;
 
-    return bot->TeleportTo(bot->GetMapId(), master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(),
+    return bot->GetMovementMgr().TeleportTo(bot->GetMapId(), master->GetPositionX(), master->GetPositionY(),
+                           master->GetPositionZ(),
                            master->GetOrientation());
 }
 
@@ -2126,7 +2131,7 @@ bool MimironShockBlastAction::Execute(Event /*event*/)
             if (bot->GetMap()->CheckCollisionAndGetValidCoords(bot, bot->GetPositionX(), bot->GetPositionY(),
                                                                bot->GetPositionZ(), dx, dy, dz))
             {
-                bot->TeleportTo(target->GetMapId(), dx, dy, dz, target->GetOrientation());
+                bot->GetMovementMgr().TeleportTo(target->GetMapId(), dx, dy, dz, target->GetOrientation());
                 return true;
             }
         }
@@ -2159,7 +2164,7 @@ bool MimironP3Wx2LaserBarrageAction::Execute(Event /*event*/)
         return false;
 
     if (bot->GetDistance2d(master) > 15.0f)
-        return bot->TeleportTo(master->GetMapId(), master->GetPositionX(), master->GetPositionY(),
+        return bot->GetMovementMgr().TeleportTo(master->GetMapId(), master->GetPositionX(), master->GetPositionY(),
                                master->GetPositionZ(), master->GetOrientation());
 
     return MoveTo(master->GetMapId(), master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(), false,
@@ -2367,7 +2372,7 @@ bool MimironRocketStrikeAction::Execute(Event /*event*/)
             if (bot->GetMap()->CheckCollisionAndGetValidCoords(bot, bot->GetPositionX(), bot->GetPositionY(),
                                                                bot->GetPositionZ(), dx, dy, dz))
             {
-                bot->TeleportTo(target->GetMapId(), dx, dy, dz, target->GetOrientation());
+                bot->GetMovementMgr().TeleportTo(target->GetMapId(), dx, dy, dz, target->GetOrientation());
                 return true;
             }
         }
@@ -2731,7 +2736,7 @@ bool YoggSaronMoveToEnterPortalAction::Execute(Event /*event*/)
 
     if (botAI->HasCheat(BotCheatMask::raid))
     {
-        return bot->TeleportTo(bot->GetMapId(), assignedPortalPosition.GetPositionX(),
+        return bot->GetMovementMgr().TeleportTo(bot->GetMapId(), assignedPortalPosition.GetPositionX(),
                                       assignedPortalPosition.GetPositionY(),
                         assignedPortalPosition.GetPositionZ(), bot->GetOrientation());
     }
@@ -2749,27 +2754,31 @@ bool YoggSaronFallFromFloorAction::Execute(Event /*event*/)
     std::string rtiMark = AI_VALUE(std::string, "rti");
     if (rtiMark == "skull")
     {
-        return bot->TeleportTo(bot->GetMapId(), ULDUAR_YOGG_SARON_BOSS_ROOM_RESTORE_POINT.GetPositionX(),
+        return bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                               ULDUAR_YOGG_SARON_BOSS_ROOM_RESTORE_POINT.GetPositionX(),
                                ULDUAR_YOGG_SARON_BOSS_ROOM_RESTORE_POINT.GetPositionY(),
                                ULDUAR_YOGG_SARON_BOSS_ROOM_RESTORE_POINT.GetPositionZ(),
                                ULDUAR_YOGG_SARON_BOSS_ROOM_RESTORE_POINT.GetOrientation());
     }
     if (rtiMark == "cross")
     {
-        return bot->TeleportTo(bot->GetMapId(), ULDUAR_YOGG_SARON_STORMWIND_KEEPER_MIDDLE.GetPositionX(),
+        return bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                               ULDUAR_YOGG_SARON_STORMWIND_KEEPER_MIDDLE.GetPositionX(),
                                ULDUAR_YOGG_SARON_STORMWIND_KEEPER_MIDDLE.GetPositionY(),
                                ULDUAR_YOGG_SARON_STORMWIND_KEEPER_MIDDLE.GetPositionZ(),
                                bot->GetOrientation());
     }
     if (rtiMark == "circle")
     {
-        return bot->TeleportTo(bot->GetMapId(), ULDUAR_YOGG_SARON_ICECROWN_CITADEL_MIDDLE.GetPositionX(),
+        return bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                               ULDUAR_YOGG_SARON_ICECROWN_CITADEL_MIDDLE.GetPositionX(),
                                ULDUAR_YOGG_SARON_ICECROWN_CITADEL_MIDDLE.GetPositionY(),
                                ULDUAR_YOGG_SARON_ICECROWN_CITADEL_MIDDLE.GetPositionZ(), bot->GetOrientation());
     }
     if (rtiMark == "star")
     {
-        return bot->TeleportTo(bot->GetMapId(), ULDUAR_YOGG_SARON_CHAMBER_OF_ASPECTS_MIDDLE.GetPositionX(),
+        return bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                               ULDUAR_YOGG_SARON_CHAMBER_OF_ASPECTS_MIDDLE.GetPositionX(),
                                ULDUAR_YOGG_SARON_CHAMBER_OF_ASPECTS_MIDDLE.GetPositionY(),
                                ULDUAR_YOGG_SARON_CHAMBER_OF_ASPECTS_MIDDLE.GetPositionZ(), bot->GetOrientation());
     }
@@ -2799,7 +2808,8 @@ bool YoggSaronBossRoomMovementCheatAction::Execute(Event /*event*/)
     if (!currentSkullUnit || !currentSkullUnit->IsAlive())
         return false;
 
-    return bot->TeleportTo(bot->GetMapId(), currentSkullUnit->GetPositionX(), currentSkullUnit->GetPositionY(),
+    return bot->GetMovementMgr().TeleportTo(bot->GetMapId(), currentSkullUnit->GetPositionX(),
+                           currentSkullUnit->GetPositionY(),
                            currentSkullUnit->GetPositionZ(), bot->GetOrientation());
 }
 
@@ -2863,7 +2873,7 @@ bool YoggSaronIllusionRoomAction::SetIllusionRtiTarget(YoggSaronTrigger yoggSaro
     // If proper adds handling in illusion room will be implemented, then this can be removed
     if (botAI->HasCheat(BotCheatMask::raid))
     {
-        bot->TeleportTo(bot->GetMapId(), nextRtiTarget->GetPositionX(), nextRtiTarget->GetPositionY(),
+        bot->GetMovementMgr().TeleportTo(bot->GetMapId(), nextRtiTarget->GetPositionX(), nextRtiTarget->GetPositionY(),
                         nextRtiTarget->GetPositionZ(), bot->GetOrientation());
 
         Unit::DealDamage(bot->GetSession()->GetPlayer(), nextRtiTarget, nextRtiTarget->GetHealth(), nullptr,
@@ -2906,12 +2916,14 @@ bool YoggSaronIllusionRoomAction::SetBrainRtiTarget(YoggSaronTrigger yoggSaronTr
         if (Unit const* master = botAI->GetMaster())
         {
             Position masterPosition = master->GetPosition();
-            bot->TeleportTo(bot->GetMapId(), masterPosition.GetPositionX(), masterPosition.GetPositionY(),
+            bot->GetMovementMgr().TeleportTo(bot->GetMapId(), masterPosition.GetPositionX(),
+                            masterPosition.GetPositionY(),
                             masterPosition.GetPositionZ(), bot->GetOrientation());
         }
         else
         {
-            bot->TeleportTo(bot->GetMapId(), entrancePosition.GetPositionX(), entrancePosition.GetPositionY(),
+            bot->GetMovementMgr().TeleportTo(bot->GetMapId(), entrancePosition.GetPositionX(),
+                            entrancePosition.GetPositionY(),
                             entrancePosition.GetPositionZ(), bot->GetOrientation());
         }
     }
@@ -2933,7 +2945,8 @@ bool YoggSaronMoveToExitPortalAction::Execute(Event /*event*/)
         return false;
 
     if (botAI->HasCheat(BotCheatMask::raid))
-        bot->TeleportTo(bot->GetMapId(), portal->GetPositionX(), portal->GetPositionY(), portal->GetPositionZ(),
+        bot->GetMovementMgr().TeleportTo(bot->GetMapId(), portal->GetPositionX(), portal->GetPositionY(),
+                               portal->GetPositionZ(),
                                bot->GetOrientation());
     else
         MoveTo(bot->GetMapId(), portal->GetPositionX(), portal->GetPositionY(), portal->GetPositionZ(), false,
@@ -2973,7 +2986,8 @@ bool YoggSaronPhase3PositioningAction::Execute(Event /*event*/)
     {
         if (botAI->HasCheat(BotCheatMask::raid))
         {
-            return bot->TeleportTo(bot->GetMapId(), ULDUAR_YOGG_SARON_PHASE_3_RANGED_SPOT.GetPositionX(),
+            return bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                            ULDUAR_YOGG_SARON_PHASE_3_RANGED_SPOT.GetPositionX(),
                             ULDUAR_YOGG_SARON_PHASE_3_RANGED_SPOT.GetPositionY(),
                             ULDUAR_YOGG_SARON_PHASE_3_RANGED_SPOT.GetPositionZ(),
                             bot->GetOrientation());
@@ -2991,7 +3005,8 @@ bool YoggSaronPhase3PositioningAction::Execute(Event /*event*/)
     {
         if (botAI->HasCheat(BotCheatMask::raid))
         {
-            return bot->TeleportTo(bot->GetMapId(), ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionX(),
+            return bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                            ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionX(),
                             ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionY(),
                             ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionZ(), bot->GetOrientation());
         }
@@ -3010,7 +3025,8 @@ bool YoggSaronPhase3PositioningAction::Execute(Event /*event*/)
         {
             if (botAI->HasCheat(BotCheatMask::raid))
             {
-                return bot->TeleportTo(bot->GetMapId(), ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionX(),
+                return bot->GetMovementMgr().TeleportTo(bot->GetMapId(),
+                                       ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionX(),
                                        ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionY(),
                                        ULDUAR_YOGG_SARON_PHASE_3_MELEE_SPOT.GetPositionZ(), bot->GetOrientation());
             }
