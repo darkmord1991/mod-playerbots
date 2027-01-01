@@ -24,6 +24,7 @@
 
 #include "AreaDefines.h"
 #include "Corpse.h"
+#include "DatabaseEnv.h"
 #include "DisableMgr.h"
 #include "EncounterHelpers.h"
 #include "Event.h"

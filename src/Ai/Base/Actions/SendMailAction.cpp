@@ -6,6 +6,7 @@
 
 #include "SendMailAction.h"
 #include "ChatHelper.h"
+#include "DatabaseEnv.h"
 #include "Event.h"
 #include "ItemVisitors.h"
 #include "Mail.h"

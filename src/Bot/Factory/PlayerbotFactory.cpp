@@ -5,6 +5,7 @@
  */
 
 #include "PlayerbotFactory.h"
+#include "DatabaseEnv.h"
 #include "PetFamilyTalents.h"
 #include "SpellHistory.h"
 #include "PlayerbotsDatabase.h"

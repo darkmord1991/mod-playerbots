@@ -7,6 +7,7 @@
 #ifndef PLAYERBOTS_RANDOMPLAYERBOTMGR_H
 #define PLAYERBOTS_RANDOMPLAYERBOTMGR_H
 
+#include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "NewRpgInfo.h"
 #include "ObjectGuid.h"

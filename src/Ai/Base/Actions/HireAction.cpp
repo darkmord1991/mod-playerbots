@@ -5,6 +5,7 @@
  */
 
 #include "HireAction.h"
+#include "DatabaseEnv.h"
 #include "Event.h"
 #include "PlayerbotAI.h"
 #include "RandomPlayerbotMgr.h"

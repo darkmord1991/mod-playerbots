@@ -5,6 +5,7 @@
  */
 
 #include "PlayerbotRepository.h"
+#include "DatabaseEnv.h"
 #include "PlayerbotsDatabase.h"
 #include "AiObjectContext.h"
 

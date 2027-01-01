@@ -7,6 +7,7 @@
 #include "BattleGroundTactics.h"
 #include "Chat.h"
 #include "ChatCommandTags.h"
+#include "DatabaseEnv.h"
 #include "DCBotMythicRun.h"
 #include "DCHinterlandMonitor.h"
 #include "DCPetMonitor.h"

@@ -5,6 +5,7 @@
  */
 
 #include "GuildTaskMgr.h"
+#include "DatabaseEnv.h"
 #include "PlayerbotsDatabase.h"
 #include "CharacterCache.h"
 #include "ChatHelper.h"

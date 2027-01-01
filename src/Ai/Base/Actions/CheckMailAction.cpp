@@ -5,6 +5,7 @@
  */
 
 #include "CheckMailAction.h"
+#include "DatabaseEnv.h"
 #include "Event.h"
 #include "GuildTaskMgr.h"
 #include "PlayerbotAI.h"

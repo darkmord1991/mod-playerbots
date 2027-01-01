@@ -5,6 +5,7 @@
  */
 
 #include "CustomStrategyEditAction.h"
+#include "DatabaseEnv.h"
 #include "PlayerbotsDatabase.h"
 #include "CustomStrategy.h"
 #include "Event.h"

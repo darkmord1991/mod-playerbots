@@ -8,6 +8,7 @@
 #include "AutoNextQuest.h"
 #include "ChatHelper.h"
 #include "Event.h"
+#include "GossipDef.h"
 #include "Playerbots.h"
 
 bool RewardAction::Execute(Event event)

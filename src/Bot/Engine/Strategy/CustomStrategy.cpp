@@ -5,6 +5,7 @@
  */
 
 #include "CustomStrategy.h"
+#include "DatabaseEnv.h"
 #include "PlayerbotsDatabase.h"
 #include "Playerbots.h"
 #include <regex>

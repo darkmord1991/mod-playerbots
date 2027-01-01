@@ -6,6 +6,7 @@
 
 #include "WarlockActions.h"
 #include "ChatHelper.h"
+#include "DatabaseEnv.h"
 #include "DCPetRules.h"
 #include "Event.h"
 #include "Group.h"
