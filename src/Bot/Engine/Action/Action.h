@@ -86,6 +86,8 @@ public:
     virtual std::vector<NextAction> getContinuers() { return {}; }
     virtual ActionThreatType getThreatType() { return ActionThreatType::None; }
     virtual bool isUsefulWithoutControl() { return false; }
+    // Survival actions ignore relevance multipliers and stay eligible in minimal mode.
+    virtual bool IsSurvivalAction() const { return false; }
     void Update() {}
     void Reset() {}
     // The bot is now in another layer of its map: forget creatures and objects of the old one.

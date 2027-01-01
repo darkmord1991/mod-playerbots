@@ -186,6 +186,7 @@ public:
     // A teleport for level (a level up, the timer, a refresh, a slot elsewhere, bankers) or for grinding (a revive):
     // with Playerbots.DCLevelupTeleportGuard it never arrives within 150 yards of a real player.
     void RandomTeleportForLevel(Player* bot);
+    void RandomTeleportForLevel(Player* bot, bool allowHearth);
     void RandomTeleportGrindForLevel(Player* bot);
     // Playerbots.DCLevelupTeleportGuard, read at each use so ".reload config" applies it at once. Under
     // LEVEL_TELEPORT_GUARD_MIN_LEVEL the hubs for a bot's level are its starting area: neither a level up nor a revive

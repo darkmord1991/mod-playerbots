@@ -67,6 +67,8 @@ public:
     virtual void Init();
     // Drops the queued actions and keeps triggers and multipliers, which Init() would build again.
     void ClearQueue();
+    // Init() for a strategy change: the chat commands that wait in the queue stay there.
+    void InitKeepCommands();
     void addStrategy(std::string const name, bool init = true);
     void addStrategies(std::string first, ...);
     void addStrategiesNoInit(std::string first, ...);
@@ -111,9 +113,9 @@ protected:
     bool MultiplyAndPush(std::vector<NextAction> const& actions, float forceRelevance, bool skipPrerequisites,
                          Event const& event, char const* pushType);
     void Reset();
-    // Clears what Init() collects from the strategies, and keeps the queued actions.
-    void ClearStrategyData();
     void ProcessTriggers(bool minimal);
+    // True if one of the node's actions is a survival action, which also runs in minimal mode.
+    bool HasSurvivalAction(TriggerNode* node);
     void PushAgain(ActionNode* actionNode, float relevance, Event event);
     virtual Action* InitializeAction(ActionNode* actionNode);
     virtual bool ListenAndExecute(Action* action, Event event);

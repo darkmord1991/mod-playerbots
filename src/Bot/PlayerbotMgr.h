@@ -12,6 +12,7 @@
 #include "PlayerbotAIBase.h"
 #include <boost/unordered/unordered_flat_map.hpp>
 #include <functional>
+#include <mutex>
 
 class ChatHandler;
 class PlayerbotAI;
@@ -106,6 +107,7 @@ protected:
 private:
     Player* const master;
     PlayerBotErrorMap errors;
+    std::mutex errorsMutex;
     time_t lastErrorTell;
 };
 

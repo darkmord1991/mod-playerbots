@@ -495,6 +495,12 @@ public:
             }
             else
                 botAI->UpdateAI(elapsed);
+
+            // A passive/minimal bot can be on a 20 s check delay when it enters dark water.
+            // Wake it once on entry; later ticks keep the delay that UpdateAI() sets.
+            bool const inDarkWater = botAI->IsInDarkWater();
+            if (botAI->ConsumeDarkWaterEntry() && inDarkWater && !botAI->CanUpdateAI())
+                botAI->SetNextCheckDelay(0);
         }
 
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))

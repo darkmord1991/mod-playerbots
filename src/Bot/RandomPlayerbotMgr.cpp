@@ -2372,6 +2372,11 @@ bool RandomPlayerbotMgr::TeleportToWorldQuests(Player* bot)
 
 void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
 {
+    RandomTeleportForLevel(bot, true);
+}
+
+void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot, bool allowHearth)
+{
     if (bot->InBattleground())
         return;
 
@@ -2416,7 +2421,7 @@ void RandomPlayerbotMgr::RandomTeleportForLevel(Player* bot)
             // Outdoors around the bank, not inside it (BankArrival); the home is set there too
             for (WorldLocation& loc : locs)
                 loc = BankArrival(loc, bot);
-            RandomTeleport(bot, locs, /*hearth=*/true, /*guardArrival=*/true);
+            RandomTeleport(bot, locs, allowHearth, /*guardArrival=*/true);
             return;
         }
     }

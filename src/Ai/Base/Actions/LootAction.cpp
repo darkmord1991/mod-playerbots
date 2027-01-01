@@ -21,6 +21,9 @@
 #include "ServerFacade.h"
 #include "UseItemAction.h"
 #include <algorithm>
+#include <set>
+#include <unordered_set>
+#include <vector>
 
 namespace
 {
@@ -525,6 +528,8 @@ bool StoreLootAction::Execute(Event event)
         bot->SetLootGUID(guid);
 
     std::vector<Player*> const questLootReceivers = LootObject::GetQuestLootReceivers(bot, guid.IsCreatureOrVehicle());
+    bool const isOrdered = availableLoot->IsOrdered(guid);
+    bool hasGroupItem = false;
 
     if (gold > 0)
     {
@@ -549,7 +554,10 @@ bool StoreLootAction::Execute(Event event)
         p >> lootslot_type;     // 0 = can get, 1 = look only, 2 = master get
 
         if (lootslot_type != LOOT_SLOT_TYPE_ALLOW_LOOT && lootslot_type != LOOT_SLOT_TYPE_OWNER)
+        {
+            hasGroupItem = true;
             continue;
+        }
 
         if (loot_type != LOOT_SKINNING && !IsLootAllowed(itemid, botAI))
             continue;
@@ -559,7 +567,7 @@ bool StoreLootAction::Execute(Event event)
             continue;
 
         // Opening spells deliver gameobject loot as LOOT_SKINNING, which skips IsLootAllowed above.
-        if (loot_type == LOOT_SKINNING && ShouldLeaveForReceivers(proto, questLootReceivers))
+        if (loot_type == LOOT_SKINNING && !isOrdered && ShouldLeaveForReceivers(proto, questLootReceivers))
             continue;
 
         // Unattended bots stop hoarding well before the bags fill up. Bots serving a real master keep
@@ -633,7 +641,12 @@ bool StoreLootAction::Execute(Event event)
     // Nothing storable: defer instead of reopening the window in a loop. Corpses too: a key
     // left for a human stays on the corpse, and a removed corpse is re-added at once.
     if (autostored == 0)
+    {
+        if (isOrdered && (gold > 0 || hasGroupItem))
+            availableLoot->EndOrder();
+
         availableLoot->DeferLoot(guid);
+    }
     else
         availableLoot->Remove(guid);
 

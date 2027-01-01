@@ -8,6 +8,7 @@
 #define PLAYERBOTS_TRIGGER_H
 
 #include "Action.h"
+#include <optional>
 
 class PlayerbotAI;
 class Unit;
@@ -91,6 +92,9 @@ public:
 
     // Kept from construction (handlers never change), so a trigger loop reads it with the node instead of the list.
     float getFirstRelevance() const { return firstRelevance; }
+
+    // Empty until Engine::HasSurvivalAction() looked.
+    std::optional<bool> SurvivalAction;
 
 private:
     Trigger* trigger;
