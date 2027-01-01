@@ -26,10 +26,6 @@ constexpr uint32 PAUSE_MS = 10 * MINUTE * IN_MILLISECONDS;
 // shows that something else, such as a fight, ended the wait.
 constexpr uint32 MAX_GAP_MS = 15 * IN_MILLISECONDS;
 
-// The pet of a rider needs a moment to come back after the bot got off. After that time the bot pulls without it.
-constexpr uint32 MAX_GET_OFF_MS = 4 * IN_MILLISECONDS;
-constexpr uint32 GET_OFF_PAUSE_MS = MINUTE * IN_MILLISECONDS;
-
 constexpr float MAX_HEIGHT_ON_GROUND = 3.0f;
 
 enum RestoreSpells : uint32
@@ -39,7 +35,8 @@ enum RestoreSpells : uint32
     SPELL_SUMMON_IMP = 688
 };
 
-// A pet that a mount, a vehicle or a flight put away comes back by itself.
+// A pet that a mount, a vehicle or a flight put away comes back by itself. A rider gets off in time for its target
+// anyway (CheckMountStateAction); when it had to get off earlier for its pet, it mounted again at once.
 bool IsPetMissing(Player const* bot)
 {
     DarkChaos::PetState const state = DarkChaos::GetPetState(bot);
@@ -94,29 +91,17 @@ bool CanWait(Player* bot)
 
 bool DCPetWait::HoldPull(Player* bot)
 {
-    uint32 const now = std::max(getMSTime(), 1u);
-    if (bot->IsMounted() && DarkChaos::GetPetState(bot) == DarkChaos::PetState::PutAway && CanWait(bot) &&
-        (!_getOffMs || getMSTimeDiff(_getOffMs, now) >= GET_OFF_PAUSE_MS))
-        _getOffMs = now;
-
-    if (IsGettingOff(bot, now))
-        return true;
-
     if (!IsPetMissing(bot))
     {
         End();
         return false;
     }
 
-    return CanWait(bot) && GetRestoreSpell(bot) && Run(now);
+    return CanWait(bot) && GetRestoreSpell(bot) && Run(std::max(getMSTime(), 1u));
 }
 
 bool DCPetWait::IsStandingBy(Player* bot)
 {
-    uint32 const now = std::max(getMSTime(), 1u);
-    if (IsGettingOff(bot, now))
-        return true;
-
     if (!IsPetMissing(bot))
     {
         End();
@@ -127,6 +112,8 @@ bool DCPetWait::IsStandingBy(Player* bot)
     if (!spellInfo || bot->GetSpellHistory()->HasCooldown(spellInfo->Id) ||
         (!HasPowerFor(bot, spellInfo) && !CanDrink(bot)))
         return false;
+
+    uint32 const now = std::max(getMSTime(), 1u);
 
     // A bot alone does not wait for its next pull: it would ride on without its pet and be attacked on the way.
     if (bot->GetGroup() && !IsRunning(now))
@@ -184,10 +171,4 @@ void DCPetWait::End()
 
     _startMs = 0;
     DCPetMonitor::NoteWait(DCPetMonitor::Wait::PetBack);
-}
-
-bool DCPetWait::IsGettingOff(Player* bot, uint32 now) const
-{
-    return _getOffMs && getMSTimeDiff(_getOffMs, now) < MAX_GET_OFF_MS &&
-           DarkChaos::GetPetState(bot) == DarkChaos::PetState::PutAway && CanWait(bot);
 }

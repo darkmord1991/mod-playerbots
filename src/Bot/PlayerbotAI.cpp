@@ -798,6 +798,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
         if (!bot->GetTransport() && bot->HasUnitState(UNIT_STATE_IGNORE_PATHFINDING))
             bot->ClearUnitState(UNIT_STATE_IGNORE_PATHFINDING);
+        // DarkChaos: the pet that was put away aboard a ship
+        if (!bot->GetTransport())
+            bot->ResummonPetTemporaryUnSummonedIfAny();
         CatchUpFarFollower(bot);
     }
 

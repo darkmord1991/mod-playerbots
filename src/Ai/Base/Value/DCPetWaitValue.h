@@ -18,7 +18,7 @@ class PlayerbotAI;
 class DCPetWait
 {
 public:
-    // The bot is about to pull. True: not now, its pet is dead, not out, or put away because the bot rides.
+    // The bot is about to pull. True: not now, its pet is dead or not out.
     bool HoldPull(Player* bot);
 
     // True while the bot waits and the pet can come back at this moment. Then the bot stays where it is, on foot.
@@ -31,12 +31,10 @@ private:
     bool Run(uint32 now);
     bool IsRunning(uint32 now);
     void End();
-    bool IsGettingOff(Player* bot, uint32 now) const;
 
     uint32 _startMs = 0;  // 0: no wait
     uint32 _lastMs = 0;
     uint32 _gaveUpMs = 0;  // 0: never
-    uint32 _getOffMs = 0;  // 0: never
 };
 
 class DCPetWaitValue : public ManualSetValue<DCPetWait&>
